@@ -38,6 +38,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
+
       - name: Create temporary application keys
         run: >-
           node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV,

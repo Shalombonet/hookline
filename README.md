@@ -45,7 +45,7 @@ npm ci
 docker compose up --build
 ```
 
-Compose starts PostgreSQL, builds the API and worker, waits for PostgreSQL, and applies migrations before the API becomes healthy. It uses the existing `hookline-postgres-data` volume; do not use `docker compose down -v` if you want to keep your data.
+Compose starts PostgreSQL, builds the API and worker, waits for PostgreSQL, and applies migrations before the API becomes healthy. Host ports bind to loopback for local development. It uses the existing `hookline-postgres-data` volume; do not use `docker compose down -v` if you want to keep your data.
 
 Open the dashboard at `http://localhost:3000/`, check health at `http://localhost:3000/health`, or read the API overview at [`/docs`](http://localhost:3000/docs). The OpenAPI contract is available at [`/openapi.yaml`](http://localhost:3000/openapi.yaml).
 
@@ -59,7 +59,7 @@ npm run seed
 
 The script prints the demo email and project ID, never the password or endpoint keys. The login instructions are in [docs/demo-login.md](./docs/demo-login.md). It creates two signed demo receiver endpoints and 40 events with representative success, retry, and failure histories. These seeded attempt rows are sample history, not performance measurements.
 
-In development, `ENABLE_DEMO_RECEIVER=true` enables the built-in signed receiver, and `ALLOW_LOCAL_ENDPOINTS=true` permits its loopback URL. Keep the receiver disabled in production unless intentionally seeding a hosted demo; local endpoint allowance is always rejected in production. The dashboard shows a failure toggle only for the seeded `Retry and failure demo` endpoint. It switches that receiver between HTTP 200 and HTTP 500 so retries can be observed. Real endpoints are contacted at their configured URLs and use the same signing, retry, failure, and replay behavior. There is no separate demo page or terminal walkthrough command; `npm run seed` creates the demo data.
+In development, `ENABLE_DEMO_RECEIVER=true` enables the built-in signed receiver, and `ALLOW_LOCAL_ENDPOINTS=true` permits its loopback URL. Both are rejected in production. Do not seed demo accounts or sample data into a firm production database. The dashboard shows a failure toggle only for the seeded `Retry and failure demo` endpoint. It switches that receiver between HTTP 200 and HTTP 500 so retries can be observed. Real endpoints are contacted at their configured URLs and use the same signing, retry, failure, and replay behavior. There is no separate demo page or terminal walkthrough command; `npm run seed` creates the demo data.
 
 ## Problems I solved
 
@@ -87,9 +87,9 @@ PostgreSQL must be running and migrations applied first. If the Compose delivery
 
 ## Deployment
 
-The deployment walkthrough covers Neon PostgreSQL, Render, production cookies and CSRF origins, and running the delivery loop in the API process: [docs/deployment.md](./docs/deployment.md).
+The deployment walkthrough covers Neon PostgreSQL, a Render API web service plus a separate background worker, production secrets, cookies, CSRF, and proxy settings: [docs/deployment.md](./docs/deployment.md).
 
-The queue lives in PostgreSQL, so a separate worker is preferred when the host supports it. For a web-service-only host, set `RUN_WORKER_IN_API=true`. Free services can sleep, so delivery latency may include host wake-up time.
+Use always-on services for production workloads. Keep `RUN_WORKER_IN_API=false` when the dedicated worker is running; free services can sleep and are only suitable for a demo.
 
 The load-test status and measurements are tracked honestly in [docs/performance.md](./docs/performance.md). No performance numbers are published until an approved load test has been run.
 
@@ -102,5 +102,6 @@ See [docs/security.md](./docs/security.md) for destination checks, local receive
 - Delivery is **at least once**. A receiver should deduplicate using `Webhook-Id` because a timeout can happen after the receiver processed a request.
 - PostgreSQL is both the persistent queue and the database; it is not a separate message broker.
 - Retry delays are configurable. The defaults prioritize reliability over fast demo feedback.
-- Free-tier web services can sleep, and a single web process has limited delivery throughput.
-- A GitHub Actions badge cannot be generated until the repository exists.
+- Rate limits are process-local and need a shared store before horizontal API scaling.
+- SSO, MFA, email verification, password reset, billing, and a firm-specific audit trail are not implemented.
+- This is a portfolio MVP, not a certified or independently audited enterprise service. Complete a firm-specific security and operational review before using it for company data.

@@ -1,109 +1,75 @@
-# Deploy Hookline with Neon and Render
+# Production deployment: Render and Neon
 
-This guide uses Neon PostgreSQL for the database and one Render web service for the API. Render's free web service does not provide a separate always-on worker, so the API process runs the delivery loop with `RUN_WORKER_IN_API=true`.
+This guide prepares Hookline for a single-region Render and Neon deployment. Use an always-on Render web service and a separate background worker for firm workloads; free services can sleep and delay webhook delivery. This setup is a production deployment guide, not a security certification or a guarantee of a particular service level.
 
 ## 1. Create a Neon database
 
-1. Create a Neon account and a new PostgreSQL project.
-2. Copy the connection string from the Neon dashboard. Use the pooled connection string when offered.
-3. Keep the connection string private. It contains database credentials and should not be pasted into source files, screenshots, chat, or logs.
-4. Confirm the connection string includes `sslmode=require`.
+1. Create a Neon project in the same region as the Render services where possible.
+2. Choose a plan with backup retention and point-in-time recovery appropriate for the business data.
+3. Use a Neon connection string with TLS enabled (`sslmode=require`) and store it only in Render's private environment settings.
+4. Do not expose PostgreSQL to the public internet. Restrict database access to the application where the selected Neon plan supports it.
 
-## 2. Run migrations from Windows PowerShell
+## 2. Store production secrets
 
-From the Hookline project folder, configure the local `.env` `DATABASE_URL` with the Neon connection string. Do not put the connection string directly in a PowerShell command or print it. Keep `NODE_ENV=development` for this local migration command so the production-only web settings are not applied to the migration process.
+Generate a unique `JWT_SECRET` and `ENCRYPTION_KEY` with the company's approved password manager or secret manager. Set them directly in a Render environment group or the service's private environment settings. Do not reuse local `.env` values, store production values in the repository, print them, or paste them into chat. The application requires `JWT_SECRET` to be at least 32 characters and `ENCRYPTION_KEY` to be exactly 64 hexadecimal characters.
 
-```powershell
-npm install
-npm run migrate
-```
+Keep the same production `ENCRYPTION_KEY` for the lifetime of encrypted endpoint secrets. Changing it without a planned key migration makes those secrets unreadable.
 
-The migration runner applies numbered migrations once and records them in the database. Re-running it skips migrations that have already succeeded. It does not delete database tables or data.
+## 3. Create the Render API web service
 
-## 3. Generate different production keys without printing them
+Use an always-on plan. Configure the service with:
 
-Do not reuse the values from your local `JWT_SECRET` or `ENCRYPTION_KEY`. The following PowerShell script generates new production-only values directly into `.env`; it prints neither value. Keep `.env` private, then enter the two production values into Render's environment settings without pasting them into chat or source control.
+- Build command: `npm ci && npm run build`
+- Pre-deploy command: `node dist/src/db/migrate.js`
+- Start command: `node dist/src/server.js`
+- Health check path: `/health`
 
-```powershell
-$envPath = Join-Path (Get-Location) '.env'
-$envLines = [System.Collections.Generic.List[string]]::new([System.IO.File]::ReadAllLines($envPath))
-$random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$jwtBytes = New-Object byte[] 32
-$random.GetBytes($jwtBytes)
-$productionJwt = [Convert]::ToBase64String($jwtBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-$encryptionBytes = New-Object byte[] 32
-$random.GetBytes($encryptionBytes)
-$productionEncryption = [BitConverter]::ToString($encryptionBytes).Replace('-', '').ToLowerInvariant()
-$envLines.RemoveAll([Predicate[string]]{ param($line) $line -match '^PRODUCTION_(JWT_SECRET|ENCRYPTION_KEY)=' })
-$envLines.Add("PRODUCTION_JWT_SECRET=$productionJwt")
-$envLines.Add("PRODUCTION_ENCRYPTION_KEY=$productionEncryption")
-[System.IO.File]::WriteAllLines($envPath, $envLines, (New-Object System.Text.UTF8Encoding($false)))
-$random.Dispose()
-$jwtBytes = $null
-$encryptionBytes = $null
-$productionJwt = $null
-$productionEncryption = $null
-Write-Host 'Production keys were written to .env without displaying their values.'
-```
+Render terminates inbound TLS and forwards requests to the web service. Set `TRUST_PROXY_HOPS=1` so Express uses the client address from Render's single trusted proxy for IP-based rate limits. Do not set it to `true` or trust arbitrary forwarded headers.
 
-The production aliases are only a safe local staging location; the app reads `JWT_SECRET` and `ENCRYPTION_KEY`, not the `PRODUCTION_...` names. Use different production values from your local ones. Keep `ENCRYPTION_KEY` unchanged after creating production endpoints, or their stored signing secrets cannot be decrypted.
+The migration command runs before the new web release starts. Migrations should remain additive and compatible with the currently running release; test them against a staging database and verify a restorable backup before production changes.
 
-## 4. Create the Render web service
+## 4. Create the Render background worker
 
-1. Push the project to a GitHub repository and connect that repository in Render.
-2. Create a **Web Service** with the repository root as the root directory.
-3. Use the Node runtime, the free plan, and these commands:
-   - Build: `npm ci && npm run build`
-   - Start: `node dist/src/db/migrate.js && node dist/src/server.js`
-4. Set the health check path to `/health`.
-5. Add the environment variables below in Render. Enter secret values in Render's private environment settings, not in `render.yaml` or the repository.
-6. Deploy and wait for `/health` to return HTTP 200 with both API and database marked `ok`.
+Create a separate Render **Background Worker** from the same repository and branch:
 
-Render supplies `PORT` and `RENDER_EXTERNAL_URL`. Do not hard-code either value. Set `CSRF_TRUSTED_ORIGINS` to the exact HTTPS origin shown for your Render service, with no path or trailing slash.
+- Build command: `npm ci && npm run build`
+- Start command: `node dist/src/worker.js`
+- Use the same `DATABASE_URL`, `JWT_SECRET`, and `ENCRYPTION_KEY` as the API service.
+- Set `RUN_WORKER_IN_API=false`; do not run both an embedded worker and a dedicated worker unintentionally.
 
-## Environment variables
+Use an environment group for shared settings where appropriate. Render supplies `PORT` to the web service. Set `CSRF_TRUSTED_ORIGINS` to the exact HTTPS origin for the dashboard, with no path or trailing slash.
+
+## Production environment variables
 
 | Variable | Purpose |
 | --- | --- |
 | `NODE_ENV` | Set to `production`; enables production security checks. |
 | `PORT` | HTTP port. Render supplies this automatically. |
 | `DATABASE_URL` | Neon connection string including `sslmode=require`. Keep it private. |
-| `DATABASE_HOST` | Optional Docker-only host override. Leave unset on Render. |
-| `DATABASE_PORT` | Optional Docker-only port override. Leave unset on Render. |
 | `JWT_SECRET` | Private production session-signing value, at least 32 characters and not the example text. |
 | `ENCRYPTION_KEY` | Private 64-character hexadecimal production key for endpoint secrets. |
 | `COOKIE_SECURE` | Must be `true` in production so the dashboard cookie is HTTPS-only. |
 | `CSRF_TRUSTED_ORIGINS` | One or more comma-separated HTTPS origins permitted for cookie-authenticated changes. |
-| `RUN_WORKER_IN_API` | Set to `true` on Render's web-only free tier to run deliveries in the API process. |
+| `TRUST_PROXY_HOPS` | Set to `1` for Render's reverse proxy so IP-based limits use the client address. |
+| `RUN_WORKER_IN_API` | Keep `false` when using the separate background worker. |
 | `ALLOW_LOCAL_ENDPOINTS` | Must be `false` in production. |
-| `ENABLE_DEMO_RECEIVER` | Keep `false` unless intentionally enabling the signed demo receiver. |
-| `DEMO_RECEIVER_URL` | Optional public demo receiver base URL when seeding on a hosted service. |
-| `RENDER_EXTERNAL_URL` | Supplied by Render; used as the hosted receiver base during seeding. |
-| `DEMO_EMAIL` | Optional demo account email used only if you run the seed script. |
-| `DEMO_PASSWORD` | Private demo account password used only if you run the seed script. |
-| `ALLOW_SEED` | Keep `false`; set to `true` only for an explicitly intended production seed command. |
+| `ENABLE_DEMO_RECEIVER` | Must be `false` in production. |
+| `ALLOW_SEED` | Keep `false`; do not seed demo accounts into a firm production database. |
 | `ENDPOINTS_PER_PROJECT` | Maximum endpoints a project can register. |
 | `MAX_API_KEYS_PER_PROJECT` | Maximum active API keys per project. |
 | `EVENT_PAYLOAD_LIMIT_BYTES` | Maximum JSON body/event data size in bytes. |
 | `DELIVERY_CONCURRENCY` | Maximum simultaneous webhook requests per worker loop. |
 | `DELIVERY_RETRY_DELAYS_MS` | Five comma-separated retry delays in milliseconds. |
-| `POSTGRES_DB` | Local Docker PostgreSQL database name; not used by Neon. |
-| `POSTGRES_USER` | Local Docker PostgreSQL user; not used by Neon. |
-| `POSTGRES_PASSWORD` | Local Docker PostgreSQL password; not used by Neon. |
-| `TEST_RECEIVER_SECRET` | Optional secret for the standalone local signature-test receiver only. |
-| `PRODUCTION_JWT_SECRET` | Local-only staging alias created by the key-generation script; copy its value to Render's `JWT_SECRET`. |
-| `PRODUCTION_ENCRYPTION_KEY` | Local-only staging alias created by the key-generation script; copy its value to Render's `ENCRYPTION_KEY`. |
+| `DATABASE_HOST` / `DATABASE_PORT` | Docker-only overrides; leave unset on Render. |
 
-`ENABLE_DEMO_RECEIVER`, `DEMO_RECEIVER_URL`, and `RENDER_EXTERNAL_URL` are only needed if you intentionally seed a hosted demo. Do not enable seed mode for normal production operation.
-
-## Running a one-time production seed
-
-Normally, run `npm run seed` against a local development database. Production seeding is blocked unless `ALLOW_SEED=true` is explicitly supplied to that command and valid production configuration is present. If you choose to seed a hosted database, use your deployment's HTTPS receiver URL and disable `ALLOW_SEED` again immediately afterward. The demo password must be set privately, and seed output contains only the demo email and project ID.
+The demo variables, `POSTGRES_*`, and `TEST_RECEIVER_SECRET` are not needed for a normal firm deployment. Do not enable the built-in demo receiver or seed demo accounts in the production database. Use a separate staging environment if you need to demonstrate sample data.
 
 ## Operations and limitations
 
-- `/health` runs a PostgreSQL check and returns HTTP 503 with a safe error body if the database is unavailable.
-- The API handles SIGTERM by stopping new HTTP work, waiting for its embedded worker, and closing the database pool. A standalone worker also finishes active deliveries before closing its pool.
-- Neon stores the persistent queue and delivery attempts. Keep its credentials private and retain backups according to your needs.
-- Free web services can sleep, so the first request and queued delivery after idle time can be delayed.
-- Delivery is at least once; receivers should deduplicate using `Webhook-Id`.
+- `/health` checks PostgreSQL only. Monitor the API and worker through Render, and alert on repeated delivery failures and database health issues.
+- The API and standalone worker handle SIGTERM and finish active work before closing their database pools.
+- Rate limits use in-process memory. They reset on restart and are not shared across multiple API instances; horizontal API scaling requires a shared rate-limit store, which this project does not currently provide.
+- Configure Neon backup retention/PITR to match business requirements and rehearse restoring into a separate database before relying on it.
+- Delivery is at least once; receivers must deduplicate using `Webhook-Id`.
+- The app does not currently provide SSO, MFA, email verification, password reset, billing, or a firm-specific audit trail. Confirm these are not requirements before onboarding real company users.
+- Complete a staging deployment, a security review, a restore drill, and a failure/replay exercise before production traffic. This guide alone does not certify the service for regulated or high-availability workloads.

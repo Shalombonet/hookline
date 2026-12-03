@@ -83,6 +83,7 @@ export function createApp(
 ): Express {
   const app = express();
 
+  app.set("trust proxy", config.TRUST_PROXY_HOPS);
   app.use(helmet());
   if (config.ENABLE_DEMO_RECEIVER) {
     app.use("/demo/receiver", demoReceiverRouter);

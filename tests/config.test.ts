@@ -20,6 +20,7 @@ function getProductionEnvironment(): NodeJS.ProcessEnv {
     ENCRYPTION_KEY: "0123456789abcdef".repeat(4),
     COOKIE_SECURE: "true",
     CSRF_TRUSTED_ORIGINS: "https://hookline.example.com",
+    TRUST_PROXY_HOPS: "1",
   };
 }
 
@@ -88,6 +89,7 @@ function checkValidProductionConfiguration(): void {
 
   expect(config.COOKIE_SECURE).toBe(true);
   expect(config.CSRF_TRUSTED_ORIGINS).toEqual(["https://hookline.example.com"]);
+  expect(config.TRUST_PROXY_HOPS).toBe(1);
 }
 
 // Confirms production rejects weak keys, insecure cookies, and missing origins.
@@ -107,6 +109,12 @@ function checkWeakProductionSettings(): void {
   expect(() =>
     loadConfig({ ...getProductionEnvironment(), ALLOW_LOCAL_ENDPOINTS: "true" }),
   ).toThrow("ALLOW_LOCAL_ENDPOINTS");
+  expect(() =>
+    loadConfig({ ...getProductionEnvironment(), TRUST_PROXY_HOPS: "0" }),
+  ).toThrow("TRUST_PROXY_HOPS");
+  expect(() =>
+    loadConfig({ ...getProductionEnvironment(), ENABLE_DEMO_RECEIVER: "true" }),
+  ).toThrow("ENABLE_DEMO_RECEIVER");
 }
 
 describe("environment configuration", () => {

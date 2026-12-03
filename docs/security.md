@@ -20,6 +20,14 @@ Loopback receivers are allowed only when both `NODE_ENV=development` and `ALLOW_
 ## Production dashboard settings
 
 - Production requires a strong private `JWT_SECRET`, a 64-character hexadecimal `ENCRYPTION_KEY`, `COOKIE_SECURE=true`, and one or more exact HTTPS values in `CSRF_TRUSTED_ORIGINS`.
+- Set `TRUST_PROXY_HOPS` to the verified number of proxies in front of the service. For the documented Render setup, use `1`; never trust arbitrary forwarded headers.
 - Cookie-authenticated state-changing requests must include `X-Requested-With: hookline` and an `Origin` matching `CSRF_TRUSTED_ORIGINS`.
-- `ALLOW_LOCAL_ENDPOINTS=true` is rejected in production. Keep the demo receiver disabled unless you intentionally use it for a demo.
+- `ALLOW_LOCAL_ENDPOINTS=true` and `ENABLE_DEMO_RECEIVER=true` are rejected in production. Keep demo seeding disabled for firm data.
 - The built-in demo receiver verifies the HMAC using the endpoint's stored secret and rejects stale timestamps. It does not write request headers or bodies to logs.
+
+## Deployment boundaries
+
+- The local Compose API and PostgreSQL host ports bind to loopback. Do not publish PostgreSQL to the public internet; use the private application-to-database connection and TLS provided by the production database service.
+- Account and project rate limits use per-process memory. They reset when a process restarts and are not shared across API instances. Do not scale the API horizontally until a shared rate-limit store is configured and tested.
+- `/health` confirms database connectivity only; monitor the background worker and delivery outcomes separately.
+- Keep demo receiver and demo seeding disabled in a production environment. Use a separate staging environment for sample data.

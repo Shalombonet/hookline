@@ -34,6 +34,7 @@ export const DEFAULT_DELIVERY_RETRY_DELAYS_MS = [
 const configSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
   DATABASE_URL: z.string().min(1),
   DATABASE_HOST: z.string().default(""),
   DATABASE_PORT: z.preprocess(
@@ -129,6 +130,9 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     if (!result.data.COOKIE_SECURE) {
       problems.push("COOKIE_SECURE: must be true in production");
     }
+    if (result.data.TRUST_PROXY_HOPS !== 1) {
+      problems.push("TRUST_PROXY_HOPS: must be 1 for the Render reverse proxy");
+    }
     if (
       result.data.CSRF_TRUSTED_ORIGINS.length === 0 ||
       !result.data.CSRF_TRUSTED_ORIGINS.every(isProductionOrigin)
@@ -137,6 +141,9 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     }
     if (result.data.ALLOW_LOCAL_ENDPOINTS) {
       problems.push("ALLOW_LOCAL_ENDPOINTS: must be false in production");
+    }
+    if (result.data.ENABLE_DEMO_RECEIVER) {
+      problems.push("ENABLE_DEMO_RECEIVER: must be false in production");
     }
 
     if (problems.length > 0) {

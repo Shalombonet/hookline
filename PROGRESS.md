@@ -116,3 +116,11 @@
 - Published the initial commit to the public repository `https://github.com/Shalombonet/hookline` on `main`; the README badge points to `.github/workflows/ci.yml`.
 - `.env` is excluded while `.env.example` is committed. Before the initial push, staged project files were checked against local secret values and high-risk credential patterns without printing values; no matches were found.
 - GitHub Actions completed successfully for the initial push, including the PostgreSQL-backed tests and TypeScript build.
+
+## Production readiness preparation — In progress
+
+- Target selected: Render API web service with Neon PostgreSQL and a separate background worker.
+- Added explicit production proxy-hop validation, disabled the demo receiver in production configuration, and restricted local Compose host ports to loopback.
+- Reworked deployment guidance to use provider-managed secrets, always-on services, pre-deploy migrations, backups, and a separate worker. Added production dependency auditing to CI.
+- Tests: typecheck, all 31 tests, build, `npm audit --omit=dev`, and Compose validation passed. The local API, database, and worker are healthy; the existing database volume was preserved.
+- Unfinished: no provider deployment, hosted database restore drill, shared rate-limit store, MFA/SSO/password recovery, or independent firm security review has been completed. Do not describe this portfolio MVP as certified or firm-ready.
