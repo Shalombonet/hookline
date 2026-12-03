@@ -114,5 +114,5 @@
 ### GitHub release — Complete
 
 - Published the initial commit to the public repository `https://github.com/Shalombonet/hookline` on `main`; the README badge points to `.github/workflows/ci.yml`.
-- `.env` is excluded while `.env.example` is committed. The one-commit history was checked for local secret values and high-risk credential patterns without printing values; no matches were found.
+- `.env` is excluded while `.env.example` is committed. Before the initial push, staged project files were checked against local secret values and high-risk credential patterns without printing values; no matches were found.
 - GitHub Actions completed successfully for the initial push, including the PostgreSQL-backed tests and TypeScript build.
