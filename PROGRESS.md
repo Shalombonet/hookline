@@ -45,12 +45,12 @@
 - Tests: the full PostgreSQL-backed suite passed (23 tests), including public/private DNS checks, API/auth rate limiting, endpoint/event protections, worker revalidation, timeout handling, and tenant isolation. TypeScript build and Compose validation passed.
 - Unfinished: none recorded.
 
-## Stage 8 — Tests and CI — In progress
+## Stage 8 — Tests and CI — Complete
 
 - Added PostgreSQL-backed GitHub Actions CI using a PostgreSQL 16 service, runtime-generated temporary application keys, migrations, the TypeScript build, and the full test suite.
 - Expanded route tests for cross-tenant event/key creation, endpoint test-delivery isolation, and the separate API-key and client-IP rate limits. Existing worker tests cover signatures, retries/exhaustion, replay behavior, concurrency, stale-lock recovery, SSRF revalidation, and 410 handling against local HTTP receivers and PostgreSQL.
-- Tests: all 23 PostgreSQL-backed tests pass; TypeScript build and Compose validation pass. Re-running migrations safely skipped both already-applied migrations.
-- Unfinished: add the README Actions badge after receiving the GitHub owner/repository name. This workspace has no Git remote from which to determine it.
+- Tests: all 31 tests and the TypeScript build pass locally. The first public GitHub Actions run also passed the PostgreSQL-backed suite and build.
+- Unfinished: none recorded.
 
 ## Stage 9 — Dashboard and OpenAPI — Complete
 
@@ -64,11 +64,11 @@
 - Added a non-root multi-stage Docker image, Compose API/worker/database services, startup migrations, database-aware health reporting, shutdown handling, and a signed opt-in demo receiver with an idempotent demo seed script.
 - Added Neon/Render deployment instructions, demo sign-in instructions, security notes, and measured local performance results with methodology and limitations. Updated the portfolio README and added a `typecheck` script. Updated existing Zod and Vitest dependencies to patched releases and pinned nodemon before its vulnerable transitive dependency change. Added the user-approved Autocannon development dependency for the local load test.
 - Tests: after a clean `npm ci`, all 29 database-backed tests pass; typecheck, build, dashboard JavaScript syntax, Compose validation, and full `npm audit` pass with zero reported vulnerabilities. The three 30-second load runs each accepted and delivered 30 events with HTTP 202 and no 429s, HTTP errors, network errors, or timeouts. Docker startup/migrations and repeat migration, demo seeding twice without duplicates, signed success/failure delivery, database-down 503 and recovery, SIGTERM stop/restart, and preservation of the existing named database volume were verified.
-- Unfinished: the Stage 8 README Actions badge and repository-history review remain blocked because this workspace has no Git metadata and no GitHub repository is known. The live API, database, and worker are healthy; the original named database volume remains intact.
+- Unfinished: none recorded. The live API, database, and worker are healthy; the original named database volume remains intact.
 
 ## Repository verification note
 
-- `.env` is ignored by `.gitignore`; this workspace is not a Git repository, so committed files or repository history cannot be checked here.
+- `.env` is ignored by `.gitignore` and is not committed. The initial commit contains 65 project files; scanning staged content found no local secret values or high-risk credential patterns. The public repository contains that commit, and its GitHub Actions run passed.
 
 ## UI redesign — Complete
 
@@ -90,7 +90,7 @@
 - New live test record intentionally left in the database: event `ca1a0cbe-7a24-46dc-a51c-4f5cbc45d1d8`, delivery `e954ccf9-4c30-4553-90ab-19a16c91b970`.
 - The `/demo/` page returns HTTP 404 as intended.
 - Browser-test account left in place: `redesign-check@example.invalid`; it has no project or delivery rows.
-- Secrets: `.env` remains ignored, `ENCRYPTION_KEY` is valid 64-character hex, `JWT_SECRET` is at least 32 characters, and `DATABASE_URL` is present. Existing values were kept unchanged. This workspace has no Git metadata, so a repository-history secret scan could not be performed.
+- Secrets: `.env` remains ignored, `ENCRYPTION_KEY` is valid 64-character hex, `JWT_SECRET` is at least 32 characters, and `DATABASE_URL` is present. Existing values were kept unchanged. The committed content was checked against local secret values and high-risk credential patterns without printing values; no matches were found.
 
 ### UI redesign files changed
 
@@ -111,9 +111,8 @@
 - `PROGRESS.md`
 - Existing demo endpoint URL updated with user approval (no source file).
 
-### Remaining GitHub preparation
+### GitHub release — Complete
 
-- User selected the public target `https://github.com/Shalombonet/hookline`; GitHub reports the remote repository is empty, and this local workspace has no Git metadata yet.
-- Added the README Actions badge for `.github/workflows/ci.yml` and expanded `.gitignore` to ignore `.env.*` while keeping `.env.example` trackable.
-- The `.env` file is excluded; a pre-upload scan found no private-key blocks, GitHub tokens, AWS access keys, or JWT-shaped tokens in the source, docs, and UI. Static test-only credentials are confined to test/config fixtures.
-- Unfinished: create the initial local commit, push it after GitHub access is available, then verify the Actions run and the new repository history.
+- Published the initial commit to the public repository `https://github.com/Shalombonet/hookline` on `main`; the README badge points to `.github/workflows/ci.yml`.
+- `.env` is excluded while `.env.example` is committed. The one-commit history was checked for local secret values and high-risk credential patterns without printing values; no matches were found.
+- GitHub Actions completed successfully for the initial push, including the PostgreSQL-backed tests and TypeScript build.
