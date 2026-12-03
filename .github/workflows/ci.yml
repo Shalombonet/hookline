@@ -1,0 +1,54 @@
+# Runs Hookline's PostgreSQL-backed tests and TypeScript build on pushes and pull requests.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: hookline
+          POSTGRES_USER: hookline
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hookline -d hookline"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://hookline@localhost:5432/hookline
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create temporary application keys
+        run: >-
+          node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV,
+          'JWT_SECRET=' + require('node:crypto').randomBytes(32).toString('hex') + '\n' +
+          'ENCRYPTION_KEY=' + require('node:crypto').randomBytes(32).toString('hex') + '\n')"
+
+      - name: Apply database migrations
+        run: npm run migrate
+
+      - name: Build TypeScript
+        run: npm run build
+
+      - name: Run test suite
+        run: npm test

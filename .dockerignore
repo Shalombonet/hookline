@@ -1,0 +1,7 @@
+# Excludes local state, credentials, and generated files from Docker build contexts.
+.env
+.git
+coverage
+dist
+node_modules
+npm-debug.log

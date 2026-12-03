@@ -1,0 +1,4 @@
+<!-- This favicon uses a blue geometric mark without a letter. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect x="5" y="5" width="22" height="22" rx="4" fill="none" stroke="#2563eb" stroke-width="4"/>
+</svg>

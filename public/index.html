@@ -1,0 +1,222 @@
+<!-- This page is Hookline's cookie-authenticated project dashboard. -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hookline dashboard</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main class="page-shell">
+      <section id="login-screen" class="auth-page">
+        <div class="auth-card">
+          <header class="auth-header">
+            <a class="brand" href="/" aria-label="Hookline">Hookline</a>
+            <a class="docs-link" href="/docs">API docs</a>
+          </header>
+          <h1>Log in to Hookline</h1>
+          <form id="login-form" class="form-stack" novalidate>
+            <label>Email
+              <input id="auth-email" name="email" type="email" autocomplete="email" required maxlength="254">
+              <span id="login-email-error" class="field-error" hidden></span>
+            </label>
+            <label>Password
+              <span class="password-control">
+                <input id="auth-password" name="password" type="password" autocomplete="current-password" required maxlength="72">
+                <button class="password-toggle" type="button" data-password-target="auth-password" aria-label="Show password" aria-pressed="false">Show</button>
+              </span>
+              <span id="login-password-error" class="field-error" hidden></span>
+            </label>
+            <button id="login-submit" class="button button-primary" type="submit">Log in</button>
+          </form>
+          <p id="login-message" class="form-message" role="alert" aria-live="assertive"></p>
+          <p class="auth-switch">New to Hookline? <a href="#register">Create an account</a></p>
+        </div>
+      </section>
+
+      <section id="register-screen" class="auth-page" hidden>
+        <div class="auth-card">
+          <header class="auth-header">
+            <a class="brand" href="/" aria-label="Hookline">Hookline</a>
+            <a class="docs-link" href="/docs">API docs</a>
+          </header>
+          <h2>Create account</h2>
+          <form id="register-form" class="form-stack" novalidate>
+            <label>Email
+              <input id="register-email" name="email" type="email" autocomplete="email" required maxlength="254" aria-describedby="register-email-error">
+              <span id="register-email-error" class="field-error" hidden></span>
+            </label>
+            <label>Password
+              <span class="password-control">
+                <input id="register-password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72" aria-describedby="register-password-rules register-password-error">
+                <button class="password-toggle" type="button" data-password-target="register-password" aria-label="Show password" aria-pressed="false">Show</button>
+              </span>
+              <span id="register-password-rules" class="optional-label">Use at least 8 characters.</span>
+              <span id="register-password-error" class="field-error" hidden></span>
+            </label>
+            <label>Confirm password
+              <span class="password-control">
+                <input id="register-confirm-password" name="confirm_password" type="password" autocomplete="new-password" required aria-describedby="register-confirm-error">
+                <button class="password-toggle" type="button" data-password-target="register-confirm-password" aria-label="Show password" aria-pressed="false">Show</button>
+              </span>
+              <span id="register-confirm-error" class="field-error" hidden></span>
+            </label>
+            <button id="register-submit" class="button button-primary" type="submit">Create account</button>
+          </form>
+          <p id="register-message" class="form-message" role="alert" aria-live="assertive"></p>
+          <p class="auth-switch">Already have an account? <a href="#login">Log in</a></p>
+        </div>
+      </section>
+
+      <section id="dashboard-screen" class="dashboard" hidden>
+        <header class="dashboard-header">
+          <a class="brand" href="/" aria-label="Hookline">Hookline</a>
+          <a class="docs-link" href="/docs">API docs</a>
+        </header>
+        <div class="dashboard-heading">
+          <div>
+            <h1>Dashboard</h1>
+          </div>
+          <div class="account-tools">
+            <span id="account-email" class="account-email"></span>
+            <button id="logout-button" class="button button-secondary button-small" type="button">Sign out</button>
+          </div>
+        </div>
+
+        <div id="dashboard-message" class="form-message dashboard-message" role="status" aria-live="polite"></div>
+        <p id="loading-state" class="loading-state" role="status" aria-live="polite" hidden>Loading project data...</p>
+
+        <section class="project-bar panel">
+          <label for="project-select">Project</label>
+          <select id="project-select" aria-label="Project"></select>
+          <form id="project-form" class="inline-form">
+            <label class="sr-only" for="project-name">Project name</label>
+            <input id="project-name" name="name" type="text" placeholder="Project name" maxlength="100" required>
+            <button class="button button-primary" type="submit">Add project</button>
+          </form>
+        </section>
+
+        <div id="project-content">
+          <section id="no-projects" class="panel empty-state" hidden>
+            <h2>No projects yet</h2>
+            <p>Create a project to add endpoints and send events.</p>
+          </section>
+
+          <div id="project-sections" hidden>
+            <div class="work-grid">
+              <section class="panel">
+                <div class="section-heading">
+                  <div>
+                    <h2>Endpoints</h2>
+                  </div>
+                  <span id="endpoint-count" class="count-text">0</span>
+                </div>
+                <form id="endpoint-form" class="form-stack compact-form">
+                  <label>Endpoint URL
+                    <input id="endpoint-url" name="url" type="url" placeholder="https://example.com/webhooks" required maxlength="2048">
+                  </label>
+                  <label>Description <span class="optional-label">optional</span>
+                    <input id="endpoint-description" name="description" type="text" placeholder="Production events" maxlength="500">
+                  </label>
+                  <label>Event types <span class="optional-label">Comma separated. Leave blank for all types.</span>
+                    <input id="endpoint-types" name="event_types" type="text" placeholder="task.completed, user.created">
+                  </label>
+                  <button class="button button-primary" type="submit">Add endpoint</button>
+                </form>
+                <div id="endpoints-list" class="item-list"></div>
+                <p id="endpoints-empty" class="empty-note" hidden>No endpoints yet. Add a destination to receive events.</p>
+              </section>
+
+              <section class="panel">
+                <div class="section-heading">
+                  <div>
+                    <h2>Send an event</h2>
+                  </div>
+                </div>
+                <form id="event-form" class="form-stack compact-form">
+                  <label>Event type
+                    <input id="event-type" name="type" type="text" placeholder="task.completed" pattern="[a-z0-9_.\-]{1,64}" required maxlength="64">
+                  </label>
+                  <label>Event data <span class="optional-label">JSON object</span>
+                    <textarea id="event-data" name="data" rows="5" spellcheck="false">{}</textarea>
+                  </label>
+                  <button class="button button-primary" type="submit">Send event</button>
+                </form>
+                <p class="help-note">Events go to enabled endpoints that match the event type.</p>
+              </section>
+            </div>
+
+            <div class="work-grid lower-grid">
+              <section class="panel">
+                <div class="section-heading">
+                  <div>
+                    <h2>Events</h2>
+                  </div>
+                  <button id="refresh-button" class="button button-secondary button-small" type="button">Refresh</button>
+                </div>
+                <div id="events-list" class="item-list"></div>
+                <p id="events-empty" class="empty-note" hidden>No events yet. Send one to see it here.</p>
+              </section>
+
+              <section class="panel">
+                <div class="section-heading">
+                  <div>
+                    <h2>Deliveries</h2>
+                  </div>
+                  <div class="delivery-filters" role="group" aria-label="Filter deliveries">
+                    <button id="delivery-filter-all" class="button button-secondary button-small" type="button" aria-pressed="true">Recent</button>
+                    <button id="delivery-filter-failed" class="button button-secondary button-small" type="button" aria-pressed="false">Failed</button>
+                  </div>
+                </div>
+                <div id="deliveries-list" class="item-list"></div>
+                <p id="deliveries-empty" class="empty-note" hidden>No deliveries yet. Send an event that matches an endpoint.</p>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <dialog id="secret-dialog" class="secret-dialog">
+        <form method="dialog">
+          <h2>Save this endpoint secret</h2>
+          <p>Copy this secret now. It cannot be shown again.</p>
+          <pre id="secret-value" class="secret-value"></pre>
+          <button class="button button-primary" type="submit">Close</button>
+        </form>
+      </dialog>
+
+      <dialog id="event-dialog" class="detail-dialog" aria-labelledby="event-dialog-title">
+        <div class="dialog-heading">
+          <div>
+            <h2 id="event-dialog-title">Event</h2>
+          </div>
+          <form method="dialog"><button class="button button-secondary" type="submit" aria-label="Close event details">Close</button></form>
+        </div>
+        <p id="event-dialog-meta" class="muted-copy"></p>
+        <h3>Payload</h3>
+        <pre id="event-payload" class="detail-code"></pre>
+        <h3>Endpoint deliveries</h3>
+        <div id="event-deliveries" class="item-list"></div>
+        <p id="event-deliveries-empty" class="empty-note" hidden>No matching endpoints received this event.</p>
+      </dialog>
+
+      <dialog id="attempts-dialog" class="detail-dialog" aria-labelledby="attempts-dialog-title">
+        <div class="dialog-heading">
+          <div>
+            <h2 id="attempts-dialog-title">Attempts</h2>
+          </div>
+          <form method="dialog"><button class="button button-secondary" type="submit" aria-label="Close delivery history">Close</button></form>
+        </div>
+        <p id="attempts-delivery-meta" class="muted-copy"></p>
+        <p id="attempts-next-retry" class="retry-note" hidden></p>
+        <div id="attempts-list" class="item-list"></div>
+        <p id="attempts-empty" class="empty-note" hidden>No delivery attempts have been recorded yet.</p>
+        <div id="attempts-actions" class="dialog-actions"></div>
+      </dialog>
+
+    </main>
+  </body>
+</html>

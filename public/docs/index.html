@@ -1,0 +1,56 @@
+<!-- This page documents the Hookline API and links to its OpenAPI contract. -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hookline API docs</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="page-shell docs-page">
+      <header class="dashboard-header">
+        <a class="brand" href="/" aria-label="Hookline">Hookline</a>
+        <a class="docs-link" href="/openapi.yaml">OpenAPI file</a>
+      </header>
+
+      <section class="docs-intro">
+        <h1>API docs</h1>
+        <p>Send events, manage endpoints, and inspect deliveries with these routes.</p>
+        <a class="button button-primary" href="/openapi.yaml">View OpenAPI file</a>
+      </section>
+
+      <section class="panel docs-panel">
+        <h2>Authentication</h2>
+        <p>Dashboard requests use your account session cookie. Cookie requests that select a project send <code>X-Project-Id</code>; state-changing requests also send <code>X-Requested-With: hookline</code>.</p>
+        <p>Machine requests use <code>Authorization: Bearer &lt;project-api-key&gt;</code>. The project is inferred from that key. The full API key is returned only when it is created.</p>
+      </section>
+
+      <section class="panel docs-panel">
+        <h2>Common routes</h2>
+        <div class="route-list">
+          <p><span>POST</span><code>/auth/register</code> Create an account.</p>
+          <p><span>POST</span><code>/auth/login</code> Start a session.</p>
+          <p><span>GET</span><code>/projects</code> List your projects.</p>
+          <p><span>POST</span><code>/v1/endpoints</code> Add an endpoint.</p>
+          <p><span>POST</span><code>/v1/events</code> Accept an event and queue matching deliveries.</p>
+          <p><span>GET</span><code>/v1/events</code> List project events.</p>
+          <p><span>GET</span><code>/v1/deliveries</code> Read delivery status and attempt history.</p>
+          <p><span>POST</span><code>/v1/deliveries/{id}/replay</code> Queue a completed delivery again.</p>
+        </div>
+      </section>
+
+      <section class="panel docs-panel">
+        <h2>Event intake</h2>
+        <p>Send JSON with a free-form event type and object data. An optional <code>Idempotency-Key</code> prevents duplicate events when a client retries a request.</p>
+        <pre><code>{
+  "type": "task.completed",
+  "data": { "task_id": "task-123" }
+}</code></pre>
+        <p>The repository's <code>docs/security.md</code> explains URL protections, request limits, and key handling.</p>
+      </section>
+
+    </main>
+  </body>
+</html>

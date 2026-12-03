@@ -1,0 +1,1043 @@
+# This file documents Hookline's current HTTP API and authentication options.
+openapi: 3.1.0
+info:
+  title: Hookline API
+  version: 1.0.0
+  description: >
+    Project-scoped webhook event intake and delivery management. Browser
+    requests use the HttpOnly owner cookie; machine requests use a project
+    API key as a Bearer token. Cookie-authenticated project requests include
+    X-Project-Id, and state-changing cookie requests include
+    X-Requested-With: hookline.
+servers:
+  - url: /
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Projects
+  - name: API keys
+  - name: Endpoints
+  - name: Events
+  - name: Deliveries
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Check whether the API process is responding
+      security: []
+      responses:
+        "200":
+          description: The API is ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                required: [status]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Create an owner account and sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountCredentials"
+      responses:
+        "201":
+          $ref: "#/components/responses/OwnerResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Sign in and receive an HttpOnly session cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountCredentials"
+      responses:
+        "200":
+          $ref: "#/components/responses/OwnerResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Clear the owner session cookie
+      security:
+        - ownerCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "200":
+          description: The session was cleared.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Read the signed-in owner profile
+      security:
+        - ownerCookie: []
+      responses:
+        "200":
+          $ref: "#/components/responses/OwnerResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /projects:
+    get:
+      tags: [Projects]
+      summary: List projects owned by the signed-in account
+      security:
+        - ownerCookie: []
+      responses:
+        "200":
+          description: The owner's projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Project"
+                required: [projects]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Projects]
+      summary: Create a project
+      security:
+        - ownerCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectInput"
+      responses:
+        "201":
+          description: The new project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project:
+                    $ref: "#/components/schemas/Project"
+                required: [project]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /projects/{projectId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: Read one project
+      description: May use its owner cookie or a Bearer API key belonging to this project.
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      responses:
+        "200":
+          description: The requested project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project:
+                    $ref: "#/components/schemas/Project"
+                required: [project]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Projects]
+      summary: Rename an owned project
+      security:
+        - ownerCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectInput"
+      responses:
+        "200":
+          description: The updated project.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Projects]
+      summary: Delete an owned project and its dependent data
+      security:
+        - ownerCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "200":
+          description: The project was deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /projects/{projectId}/api-keys:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [API keys]
+      summary: List API key metadata without returning key values
+      security:
+        - ownerCookie: []
+      responses:
+        "200":
+          description: The project's API key metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_keys:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ApiKeyMetadata"
+                required: [api_keys]
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [API keys]
+      summary: Create a project API key and show its value once
+      security:
+        - ownerCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NamedInput"
+      responses:
+        "201":
+          description: The new key value is returned only in this response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_key:
+                    allOf:
+                      - $ref: "#/components/schemas/ApiKeyMetadata"
+                      - type: object
+                        properties:
+                          key:
+                            type: string
+                            description: Save this value now; it cannot be retrieved later.
+                        required: [key]
+                required: [api_key]
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /projects/{projectId}/api-keys/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [API keys]
+      summary: Revoke a project API key
+      security:
+        - ownerCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "200":
+          description: The API key was revoked.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/endpoints:
+    parameters:
+      - $ref: "#/components/parameters/ProjectHeader"
+    get:
+      tags: [Endpoints]
+      summary: List endpoint metadata without secrets
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      responses:
+        "200":
+          description: The project's endpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpoints:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Endpoint"
+                required: [endpoints]
+    post:
+      tags: [Endpoints]
+      summary: Create an endpoint and show its signing secret once
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EndpointInput"
+      responses:
+        "201":
+          description: Endpoint metadata and its one-time signing secret.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpoint:
+                    $ref: "#/components/schemas/Endpoint"
+                  secret:
+                    type: string
+                    description: Save this value now; it cannot be retrieved later.
+                required: [endpoint, secret]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/endpoints/{endpointId}:
+    parameters:
+      - name: endpointId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/ProjectHeader"
+    get:
+      tags: [Endpoints]
+      summary: Read endpoint metadata without its secret
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      responses:
+        "200":
+          description: Endpoint metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpoint:
+                    $ref: "#/components/schemas/Endpoint"
+                required: [endpoint]
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Endpoints]
+      summary: Update endpoint destination, filters, description, or enabled state
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EndpointUpdate"
+      responses:
+        "200":
+          description: Updated endpoint metadata.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Endpoints]
+      summary: Delete an endpoint
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "200":
+          description: The endpoint was deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/endpoints/{endpointId}/rotate-secret:
+    post:
+      tags: [Endpoints]
+      summary: Rotate an endpoint signing secret and show the new value once
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - name: endpointId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ProjectHeader"
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "200":
+          description: The new endpoint signing secret, shown once.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/endpoints/{endpointId}/test:
+    post:
+      tags: [Endpoints]
+      summary: Create a signed test event and one delivery for an enabled endpoint
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - name: endpointId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ProjectHeader"
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "202":
+          description: The test delivery was queued.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/events:
+    parameters:
+      - $ref: "#/components/parameters/ProjectHeader"
+    get:
+      tags: [Events]
+      summary: List project events newest-first
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: type
+          in: query
+          schema:
+            $ref: "#/components/schemas/EventType"
+      responses:
+        "200":
+          description: A page of events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventListResponse"
+    post:
+      tags: [Events]
+      summary: Accept an event and create one delivery per matching endpoint
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+        - name: Idempotency-Key
+          in: header
+          description: Optional key, unique within this project.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventInput"
+      responses:
+        "202":
+          description: Event accepted and matching deliveries queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventIntakeResponse"
+        "200":
+          description: An event with this idempotency key already exists.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventIntakeResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          description: Event data exceeds the configured payload limit.
+
+  /v1/events/{eventId}:
+    get:
+      tags: [Events]
+      summary: Read one event and its project-scoped deliveries
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ProjectHeader"
+      responses:
+        "200":
+          description: Event details and delivery statuses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventDetailsResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/deliveries:
+    get:
+      tags: [Deliveries]
+      summary: List deliveries for the authenticated project
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectHeader"
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, processing, succeeded, failed]
+      responses:
+        "200":
+          description: A page of project deliveries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryListResponse"
+
+  /v1/deliveries/{deliveryId}:
+    get:
+      tags: [Deliveries]
+      summary: Read one delivery and its attempt history
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ProjectHeader"
+      responses:
+        "200":
+          description: Delivery status and attempts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryDetailsResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/deliveries/{deliveryId}/replay:
+    post:
+      tags: [Deliveries]
+      summary: Queue a new replay cycle for a completed delivery
+      security:
+        - ownerCookie: []
+        - bearerApiKey: []
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ProjectHeader"
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "202":
+          description: The delivery replay was queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplayResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+components:
+  securitySchemes:
+    ownerCookie:
+      type: apiKey
+      in: cookie
+      name: hookline_session
+      description: HttpOnly owner dashboard session cookie.
+    bearerApiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: Hookline API key
+  parameters:
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ProjectHeader:
+      name: X-Project-Id
+      in: header
+      required: false
+      description: Required when authenticating with the owner cookie; inferred from a Bearer API key.
+      schema:
+        type: string
+        format: uuid
+    CsrfHeader:
+      name: X-Requested-With
+      in: header
+      required: false
+      description: Cookie-authenticated state-changing requests must set this to hookline.
+      schema:
+        type: string
+        const: hookline
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+      required: [error]
+    AccountCredentials:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+      required: [email, password]
+    Owner:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        created_at:
+          type: string
+          format: date-time
+      required: [id, email, created_at]
+    Project:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        created_at:
+          type: string
+          format: date-time
+      required: [id, name, created_at]
+    ProjectInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+      required: [name]
+    NamedInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+      required: [name]
+    ApiKeyMetadata:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key_prefix:
+          type: string
+          maxLength: 8
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, "null"]
+          format: date-time
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+      required: [id, name, key_prefix, created_at]
+    Endpoint:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        description:
+          type: [string, "null"]
+        event_types:
+          type: array
+          items:
+            $ref: "#/components/schemas/EventType"
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, project_id, url, event_types, enabled, created_at, updated_at]
+    EndpointInput:
+      type: object
+      additionalProperties: false
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: Must use HTTP(S); production requires HTTPS. Private destinations are rejected.
+        description:
+          type: [string, "null"]
+          maxLength: 500
+        event_types:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/EventType"
+      required: [url]
+    EndpointUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        description:
+          type: [string, "null"]
+          maxLength: 500
+        event_types:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/EventType"
+        enabled:
+          type: boolean
+    EventType:
+      type: string
+      pattern: "^[a-z0-9_.-]{1,64}$"
+    EventInput:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          $ref: "#/components/schemas/EventType"
+        data:
+          type: object
+          additionalProperties: true
+      required: [type, data]
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          $ref: "#/components/schemas/EventType"
+        data:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+      required: [id, type, data, created_at]
+    EventIntakeResponse:
+      type: object
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event:
+          $ref: "#/components/schemas/Event"
+        deliveries_created:
+          type: integer
+          minimum: 0
+      required: [event_id, event, deliveries_created]
+    EventListResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
+      required: [events, pagination]
+    EventDetailsResponse:
+      type: object
+      properties:
+        event:
+          $ref: "#/components/schemas/Event"
+        deliveries:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              endpoint_id:
+                type: string
+                format: uuid
+              status:
+                $ref: "#/components/schemas/DeliveryStatus"
+              attempt_count:
+                type: integer
+            required: [id, endpoint_id, status, attempt_count]
+      required: [event, deliveries]
+    DeliveryStatus:
+      type: string
+      enum: [pending, processing, succeeded, failed]
+    Delivery:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+        endpoint_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/DeliveryStatus"
+        attempt_count:
+          type: integer
+        replay_count:
+          type: integer
+        next_attempt_at:
+          type: string
+          format: date-time
+        last_status_code:
+          type: [integer, "null"]
+        last_error:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, event_id, endpoint_id, status, attempt_count, replay_count, next_attempt_at, created_at, updated_at]
+    Attempt:
+      type: object
+      properties:
+        attempt_number:
+          type: integer
+        replay_number:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: [integer, "null"]
+        status_code:
+          type: [integer, "null"]
+        response_snippet:
+          type: [string, "null"]
+        error:
+          type: [string, "null"]
+      required: [attempt_number, replay_number, started_at, duration_ms, status_code, response_snippet, error]
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [page, limit]
+    DeliveryListResponse:
+      type: object
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: "#/components/schemas/Delivery"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
+      required: [deliveries, pagination]
+    DeliveryDetailsResponse:
+      type: object
+      properties:
+        delivery:
+          $ref: "#/components/schemas/Delivery"
+        attempts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attempt"
+      required: [delivery, attempts]
+    ReplayResponse:
+      type: object
+      properties:
+        delivery_id:
+          type: string
+          format: uuid
+        replay_count:
+          type: integer
+        status:
+          type: string
+          const: pending
+      required: [delivery_id, replay_count, status]
+  responses:
+    OwnerResponse:
+      description: The authenticated owner profile.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              user:
+                $ref: "#/components/schemas/Owner"
+            required: [user]
+    BadRequest:
+      description: The request is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Authentication is required or invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: The resource does not exist in the authenticated scope.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: The request conflicts with the current resource state.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: The request limit was reached; retry after the supplied Retry-After value.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
