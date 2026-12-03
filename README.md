@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Shalombonet/hookline/actions/workflows/ci.yml/badge.svg)](https://github.com/Shalombonet/hookline/actions/workflows/ci.yml)
 
-Hookline is a small webhook delivery service built as a backend portfolio project. An application sends an event once; Hookline finds matching endpoints, signs each request, retries temporary failures, and keeps a delivery history.
+Hookline is a small webhook delivery service built as a backend project. An application sends an event once; Hookline finds matching endpoints, signs each request, retries temporary failures, and keeps a delivery history.
 
 It exists to explore the parts of webhook delivery that are easy to overlook: duplicate events, slow or unavailable receivers, safe retries, tenant boundaries, and delivery visibility.
 
