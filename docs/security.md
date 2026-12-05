@@ -8,6 +8,8 @@ The worker repeats DNS resolution immediately before sending every delivery. It 
 
 Loopback receivers are allowed only when both `NODE_ENV=development` and `ALLOW_LOCAL_ENDPOINTS=true`. Keep this option disabled outside local development. Private network and metadata addresses remain blocked even when local endpoints are enabled.
 
+The configured demo account is restricted separately: endpoint creation is disabled, existing external endpoints cannot be enabled, tested, replayed, or matched for new events, and the worker will not claim their queued deliveries. Only a loopback URL for that endpoint's exact built-in demo receiver route is eligible. Existing endpoint and delivery rows are left untouched.
+
 ## Limits and authentication
 
 - JSON request bodies and event data default to a 256 KiB cap (`EVENT_PAYLOAD_LIMIT_BYTES`).

@@ -43,6 +43,11 @@ interface UserRow {
   created_at: Date;
 }
 
+// Marks only the configured demo account without exposing its email configuration.
+function isDemoAccount(email: string): boolean {
+  return email.toLowerCase() === config.DEMO_EMAIL.toLowerCase();
+}
+
 // Issues a signed session cookie for an owner account.
 function setSessionCookie(response: Parameters<RequestHandler>[1], userId: string): void {
   const token = jwt.sign({ sub: userId }, config.JWT_SECRET, {
@@ -87,7 +92,12 @@ const registerOwner: RequestHandler = asyncHandler(async function registerOwner(
 
   setSessionCookie(response, user.id);
   response.status(201).json({
-    user: { id: user.id, email: user.email, created_at: user.created_at },
+    user: {
+      id: user.id,
+      email: user.email,
+      created_at: user.created_at,
+      is_demo_account: isDemoAccount(user.email),
+    },
   });
 });
 
@@ -115,7 +125,12 @@ const loginOwner: RequestHandler = asyncHandler(async function loginOwner(reques
 
   setSessionCookie(response, user.id);
   response.status(200).json({
-    user: { id: user.id, email: user.email, created_at: user.created_at },
+    user: {
+      id: user.id,
+      email: user.email,
+      created_at: user.created_at,
+      is_demo_account: isDemoAccount(user.email),
+    },
   });
 });
 
@@ -150,7 +165,9 @@ const getCurrentOwner: RequestHandler = asyncHandler(async function getCurrentOw
     return;
   }
 
-  response.status(200).json({ user });
+  response.status(200).json({
+    user: { ...user, is_demo_account: isDemoAccount(user.email) },
+  });
 });
 
 // Registers the owner account routes with input checks and rate limits.

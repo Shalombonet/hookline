@@ -48,6 +48,30 @@ export interface PinnedEndpointTarget {
   family: 4 | 6;
 }
 
+// Allows demo projects to deliver only to their local built-in receiver route.
+export function isDemoReceiverEndpointUrl(endpointUrl: string, endpointId: string): boolean {
+  try {
+    const url = new URL(endpointUrl);
+    const expectedPath = new RegExp(
+      `^/demo/receiver/${endpointId}/(success|fail|slow)$`,
+    );
+    const effectivePort = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+
+    return (
+      url.protocol === "http:" &&
+      url.hostname === "127.0.0.1" &&
+      effectivePort === config.PORT &&
+      url.username.length === 0 &&
+      url.password.length === 0 &&
+      url.search.length === 0 &&
+      url.hash.length === 0 &&
+      expectedPath.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 interface EndpointSecurityOptions {
   nodeEnv: string;
   allowLocalEndpoints: boolean;

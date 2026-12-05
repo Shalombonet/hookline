@@ -1,6 +1,8 @@
 // This file checks public-address classification and DNS-rebinding defenses.
 import { describe, expect, it } from "vitest";
+import { config } from "../src/config";
 import {
+  isDemoReceiverEndpointUrl,
   isPublicEndpointAddress,
   resolveEndpointTarget,
 } from "../src/services/endpointSecurity";
@@ -29,6 +31,29 @@ function checkNonPublicAddressRanges(): void {
 
   expect(isPublicEndpointAddress("8.8.8.8")).toBe(true);
   expect(isPublicEndpointAddress("2606:4700:4700::1111")).toBe(true);
+}
+
+// Accepts only the local built-in demo receiver matching its endpoint ID.
+function checkDemoReceiverUrlAllowList(): void {
+  const endpointId = "00000000-0000-4000-8000-000000000001";
+  const baseUrl = `http://127.0.0.1:${config.PORT}/demo/receiver`;
+
+  expect(isDemoReceiverEndpointUrl(`${baseUrl}/${endpointId}/success`, endpointId)).toBe(true);
+  expect(
+    isDemoReceiverEndpointUrl(
+      `https://example.com/demo/receiver/${endpointId}/success`,
+      endpointId,
+    ),
+  ).toBe(false);
+  expect(
+    isDemoReceiverEndpointUrl(
+      `${baseUrl}/00000000-0000-4000-8000-000000000002/success`,
+      endpointId,
+    ),
+  ).toBe(false);
+  expect(
+    isDemoReceiverEndpointUrl(`${baseUrl}/${endpointId}/success?target=https://example.com`, endpointId),
+  ).toBe(false);
 }
 
 // Rejects a hostname if any DNS answer points to a non-public address.
@@ -92,6 +117,7 @@ async function checkPublicDnsResultIsPinned(): Promise<void> {
 // Runs unit checks for the address policy and checked DNS target.
 describe("endpoint network security", () => {
   it("rejects reserved and private address ranges", checkNonPublicAddressRanges);
+  it("allows only the matching local demo receiver URL", checkDemoReceiverUrlAllowList);
   it("rejects hostnames with mixed public and private DNS answers", checkMixedDnsAnswersAreRejected);
   it("requires the development-only local endpoint flag", checkLocalEndpointOptIn);
   it("returns the checked public address for socket pinning", checkPublicDnsResultIsPinned);

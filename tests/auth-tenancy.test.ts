@@ -40,11 +40,14 @@ async function verifyTenantIsolationAndKeyLifecycle(): Promise<void> {
 
   expect(registrationA.status).toBe(201);
   expect(registrationB.status).toBe(201);
+  expect(registrationA.body.user.is_demo_account).toBe(false);
+  expect(registrationB.body.user.is_demo_account).toBe(false);
   expect(registrationA.headers["set-cookie"][0]).toMatch(/HttpOnly/i);
 
   const currentOwner = await ownerA.get("/auth/me");
   expect(currentOwner.status).toBe(200);
   expect(currentOwner.body.user.email).toBe(emailA);
+  expect(currentOwner.body.user.is_demo_account).toBe(false);
 
   const loggedOut = await ownerA.post("/auth/logout").set("X-Requested-With", "hookline");
   expect(loggedOut.status).toBe(200);
@@ -59,6 +62,7 @@ async function verifyTenantIsolationAndKeyLifecycle(): Promise<void> {
     .post("/auth/login")
     .send({ email: emailA.toUpperCase(), password });
   expect(loggedIn.status).toBe(200);
+  expect(loggedIn.body.user.is_demo_account).toBe(false);
   expect((await ownerA.get("/auth/me")).status).toBe(200);
 
   const projectAResponse = await ownerA

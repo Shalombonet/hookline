@@ -347,6 +347,8 @@ paths:
                 required: [endpoint, secret]
         "400":
           $ref: "#/components/responses/BadRequest"
+        "403":
+          description: The configured demo account cannot add external endpoints.
         "409":
           $ref: "#/components/responses/Conflict"
 
@@ -397,6 +399,8 @@ paths:
           description: Updated endpoint metadata.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "403":
+          description: The configured demo account cannot use external endpoint URLs.
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -454,6 +458,8 @@ paths:
       responses:
         "202":
           description: The test delivery was queued.
+        "403":
+          description: The configured demo account cannot test external endpoints.
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -584,6 +590,11 @@ paths:
           schema:
             type: string
             enum: [pending, processing, succeeded, failed]
+        - name: endpoint_id
+          in: query
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: A page of project deliveries.
@@ -640,6 +651,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReplayResponse"
+        "403":
+          description: The configured demo account cannot replay deliveries to external endpoints.
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -712,7 +725,9 @@ components:
         created_at:
           type: string
           format: date-time
-      required: [id, email, created_at]
+        is_demo_account:
+          type: boolean
+      required: [id, email, created_at, is_demo_account]
     Project:
       type: object
       properties:
@@ -877,9 +892,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Event"
+        available_types:
+          type: array
+          description: Event types present in the project, independent of the current page or type filter.
+          items:
+            $ref: "#/components/schemas/EventType"
         pagination:
           $ref: "#/components/schemas/Pagination"
-      required: [events, pagination]
+      required: [events, available_types, pagination]
     EventDetailsResponse:
       type: object
       properties:
@@ -963,7 +983,10 @@ components:
           type: integer
         limit:
           type: integer
-      required: [page, limit]
+        total:
+          type: integer
+          minimum: 0
+      required: [page, limit, total]
     DeliveryListResponse:
       type: object
       properties:

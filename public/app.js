@@ -2,10 +2,42 @@
 
 let activeProjectId = "";
 let accountEmail = "";
-let deliveryStatusFilter = "";
+let isDemoAccount = false;
+let deliveryStatusSelect = "";
+let eventTypeFilter = "";
+let deliveryEndpointFilter = "";
+let projectEndpoints = [];
+const endpointTypeChips = [];
+let noMatchConfirmed = false;
+let lastSentEventId = "";
+let lastSentEventType = "";
+let eventsPage = 1;
+let deliveriesPage = 1;
 const maximumRetryCount = 5;
 const authenticatedSessionHintKey = "hookline.authenticated";
 const demoRetryEndpointDescription = "Retry and failure demo";
+
+function getAccountStateKey(suffix) {
+  return `hookline.${encodeURIComponent(accountEmail)}.${suffix}`;
+}
+
+function persistDashboardState() {
+  if (!activeProjectId || !accountEmail) return;
+  window.localStorage.setItem(getAccountStateKey("project"), activeProjectId);
+  window.localStorage.setItem(getAccountStateKey("delivery-tab"), deliveryStatusSelect || "recent");
+  window.localStorage.setItem(getAccountStateKey("event-filter"), eventTypeFilter);
+  window.localStorage.setItem(getAccountStateKey("delivery-endpoint"), deliveryEndpointFilter);
+
+  const url = new URL(window.location.href);
+  url.searchParams.set("project", activeProjectId);
+  if (deliveryStatusSelect) url.searchParams.set("tab", deliveryStatusSelect);
+  else url.searchParams.delete("tab");
+  if (eventTypeFilter) url.searchParams.set("eventType", eventTypeFilter);
+  else url.searchParams.delete("eventType");
+  if (deliveryEndpointFilter) url.searchParams.set("endpoint", deliveryEndpointFilter);
+  else url.searchParams.delete("endpoint");
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
 
 // Describes an API error without hiding its HTTP status.
 class ApiError extends Error {
@@ -54,6 +86,15 @@ function showMessage(elementId, message, isSuccess = false) {
   messageElement.classList.toggle("success", isSuccess);
 }
 
+// Sets an inline field error and exposes it to assistive technology.
+function setFieldError(fieldId, errorId, message) {
+  const field = document.getElementById(fieldId);
+  const error = document.getElementById(errorId);
+  error.textContent = message;
+  error.hidden = message.length === 0;
+  field.setAttribute("aria-invalid", String(message.length > 0));
+}
+
 // Shows the requested account screen and hides the private project workspace.
 function showAuthScreen(screen = "login") {
   document.getElementById("login-screen").hidden = screen !== "login";
@@ -67,6 +108,10 @@ function showDashboardScreen() {
   document.getElementById("register-screen").hidden = true;
   document.getElementById("dashboard-screen").hidden = false;
   document.getElementById("account-email").textContent = accountEmail;
+  document.getElementById("event-sender-panel").hidden = !isDemoAccount;
+  document.getElementById("endpoint-form").hidden = isDemoAccount;
+  document.getElementById("demo-endpoints-note").hidden = !isDemoAccount;
+  document.getElementById("project-sections").classList.toggle("demo-account", isDemoAccount);
 }
 
 // Loads the signed-in account and its projects when the page opens.
@@ -92,6 +137,7 @@ async function loadDashboard() {
   }
 
   accountEmail = result.user.email;
+  isDemoAccount = result.user.is_demo_account === true;
   window.localStorage.setItem(authenticatedSessionHintKey, "true");
   showDashboardScreen();
   try {
@@ -144,6 +190,7 @@ async function submitAuthentication(path, event, screen) {
   }
 
   accountEmail = result.user.email;
+  isDemoAccount = result.user.is_demo_account === true;
   window.localStorage.setItem(authenticatedSessionHintKey, "true");
   document.getElementById("auth-password").value = "";
   document.getElementById("register-password").value = "";
@@ -242,6 +289,7 @@ async function handleLogout() {
   try {
     await requestApi("/auth/logout", { method: "POST" });
     accountEmail = "";
+    isDemoAccount = false;
     activeProjectId = "";
     window.localStorage.removeItem(authenticatedSessionHintKey);
     window.location.hash = "login";
@@ -278,14 +326,29 @@ async function loadProjects() {
       return;
     }
 
-    let savedProjectExists = false;
-    for (const project of result.projects) {
-      if (project.id === activeProjectId) {
-        savedProjectExists = true;
-      }
-    }
-    activeProjectId = savedProjectExists ? activeProjectId : result.projects[0].id;
+    const urlProjectId = new URL(window.location.href).searchParams.get("project");
+    const savedProjectId = window.localStorage.getItem(getAccountStateKey("project"));
+    const projectIds = new Set(result.projects.map((project) => project.id));
+    const requestedProjectId = urlProjectId || savedProjectId;
+    activeProjectId = projectIds.has(requestedProjectId) ? requestedProjectId : result.projects[0].id;
+
+    const url = new URL(window.location.href);
+    const savedDeliveryStatus = url.searchParams.get("tab")
+      || window.localStorage.getItem(getAccountStateKey("delivery-tab"))
+      || "";
+    deliveryStatusSelect = ["failed", "succeeded", "pending", "processing"].includes(savedDeliveryStatus)
+      ? savedDeliveryStatus
+      : "";
+    eventTypeFilter = url.searchParams.get("eventType")
+      || window.localStorage.getItem(getAccountStateKey("event-filter"))
+      || "";
+    deliveryEndpointFilter = url.searchParams.get("endpoint")
+      || window.localStorage.getItem(getAccountStateKey("delivery-endpoint"))
+      || "";
+    document.getElementById("event-filter").value = eventTypeFilter;
+    document.getElementById("delivery-status-filter").value = deliveryStatusSelect;
     selector.value = activeProjectId;
+    persistDashboardState();
     await loadProjectData();
   } finally {
     loadingState.hidden = true;
@@ -313,62 +376,309 @@ async function loadProjectData() {
 // Loads endpoint metadata without requesting any stored signing secrets.
 async function loadEndpoints() {
   const result = await requestApi("/v1/endpoints");
+  projectEndpoints = result.endpoints;
+  for (const endpoint of projectEndpoints) {
+    rememberEndpointUrl(endpoint.url);
+  }
+  updateEndpointUrlRecents();
+  renderEventTypeRecents();
+  updateEventDeliveryPreview();
+  updateDeliveryEndpointOptions();
   renderEndpoints(result.endpoints);
+}
+
+function updateDeliveryEndpointOptions() {
+  const select = document.getElementById("delivery-endpoint-filter");
+  select.replaceChildren();
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = "All endpoints";
+  select.append(all);
+  for (const endpoint of projectEndpoints) {
+    const option = document.createElement("option");
+    option.value = endpoint.id;
+    option.textContent = endpoint.description || new URL(endpoint.url).host;
+    select.append(option);
+  }
+  if (
+    deliveryEndpointFilter &&
+    !projectEndpoints.some((endpoint) => endpoint.id === deliveryEndpointFilter)
+  ) {
+    deliveryEndpointFilter = "";
+    persistDashboardState();
+  }
+  select.value = deliveryEndpointFilter;
+  updateDeliveryFilterSummary();
+}
+
+// Shows how many delivery filters are active while the controls stay collapsed.
+function updateDeliveryFilterSummary() {
+  const activeCount = [deliveryStatusSelect, deliveryEndpointFilter]
+    .filter((value) => value.length > 0).length;
+  document.querySelector("#delivery-filter-disclosure summary").textContent =
+    activeCount ? `Filters (${activeCount})` : "Filters";
+}
+
+// Keeps only endpoint URLs in account-and-project local storage.
+function getEndpointRecentKey() {
+  return getAccountStateKey(`endpoint-urls.${encodeURIComponent(activeProjectId)}`);
+}
+
+function rememberEndpointUrl(url) {
+  if (!url || !activeProjectId) return;
+  const key = getEndpointRecentKey();
+  const recent = JSON.parse(window.localStorage.getItem(key) || "[]");
+  const urls = Array.isArray(recent) ? recent.filter((value) => typeof value === "string") : [];
+  const next = [url, ...urls.filter((value) => value !== url)].slice(0, 50);
+  window.localStorage.setItem(key, JSON.stringify(next));
+}
+
+function updateEndpointUrlRecents() {
+  const key = getEndpointRecentKey();
+  const saved = JSON.parse(window.localStorage.getItem(key) || "[]");
+  const urls = new Set(Array.isArray(saved) ? saved : []);
+  projectEndpoints.forEach((endpoint) => urls.add(endpoint.url));
+  const datalist = document.getElementById("endpoint-recent-urls");
+  datalist.replaceChildren();
+  [...urls].forEach((url) => {
+    const option = document.createElement("option");
+    option.value = url;
+    datalist.append(option);
+  });
+}
+
+function getEventRecentKey() {
+  return getAccountStateKey(`event-types.${encodeURIComponent(activeProjectId)}`);
+}
+
+function rememberEventType(eventType) {
+  if (!eventType) return;
+  const key = getEventRecentKey();
+  const saved = JSON.parse(window.localStorage.getItem(key) || "[]");
+  const types = Array.isArray(saved) ? saved.filter((value) => typeof value === "string") : [];
+  const next = [eventType, ...types.filter((value) => value !== eventType)].slice(0, 12);
+  window.localStorage.setItem(key, JSON.stringify(next));
+  renderEventTypeRecents();
+}
+
+function renderEventTypeRecents() {
+  const container = document.getElementById("event-type-recents");
+  container.replaceChildren();
+  if (!activeProjectId) return;
+  const saved = JSON.parse(window.localStorage.getItem(getEventRecentKey()) || "[]");
+  const types = Array.isArray(saved) ? saved.filter((value) => typeof value === "string") : [];
+  for (const eventType of types) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.textContent = eventType;
+    chip.addEventListener("click", () => {
+      document.getElementById("event-type").value = eventType;
+      noMatchConfirmed = false;
+      updateEventDeliveryPreview();
+    });
+    container.append(chip);
+  }
+}
+
+function getMatchingEndpoints(eventType) {
+  return projectEndpoints.filter((endpoint) =>
+    endpoint.enabled &&
+    (!isDemoAccount || isDemoReceiverEndpoint(endpoint)) &&
+    (endpoint.event_types.length === 0 || endpoint.event_types.includes(eventType)),
+  );
+}
+
+// Confirms a demo endpoint targets its matching local built-in receiver route.
+function isDemoReceiverEndpoint(endpoint) {
+  try {
+    const url = new URL(endpoint.url);
+    const expectedPort = window.location.port || "80";
+    const endpointPort = url.port || (url.protocol === "https:" ? "443" : "80");
+    return (
+      url.protocol === "http:" &&
+      url.hostname === "127.0.0.1" &&
+      endpointPort === expectedPort &&
+      url.username.length === 0 &&
+      url.password.length === 0 &&
+      url.search.length === 0 &&
+      url.hash.length === 0 &&
+      new RegExp(`^/demo/receiver/${endpoint.id}/(success|fail|slow)$`).test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function updateEventDeliveryPreview() {
+  noMatchConfirmed = false;
+  const sendButton = document.querySelector("#event-form button[type='submit']");
+  sendButton.textContent = "Send event";
+  const eventType = document.getElementById("event-type").value.trim();
+  const preview = document.getElementById("event-delivery-preview");
+  const warning = document.getElementById("event-no-match-warning");
+  if (!eventType) {
+    preview.textContent = "Choose an event type.";
+    warning.hidden = true;
+    return;
+  }
+  const matches = getMatchingEndpoints(eventType);
+  if (matches.length === 0) {
+    preview.textContent = "Will be delivered to 0 endpoints";
+    warning.hidden = false;
+  } else {
+    const names = matches.map((endpoint) =>
+      endpoint.description || new URL(endpoint.url).host,
+    );
+    preview.textContent = `Matches ${matches.length} endpoint${matches.length === 1 ? "" : "s"}: ${names.join(", ")}`;
+    warning.hidden = true;
+  }
+}
+
+async function copyText(text, successMessage) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const temporary = document.createElement("textarea");
+    temporary.value = text;
+    document.body.append(temporary);
+    temporary.select();
+    document.execCommand("copy");
+    temporary.remove();
+  }
+  showMessage("dashboard-message", successMessage, true);
+}
+
+function toggleEndpointMenu(button, menu) {
+  const willOpen = menu.hidden;
+  document.querySelectorAll(".endpoint-menu").forEach((openMenu) => {
+    openMenu.hidden = true;
+  });
+  document.querySelectorAll(".endpoint-menu-button").forEach((menuButton) => {
+    menuButton.setAttribute("aria-expanded", "false");
+  });
+  menu.hidden = !willOpen;
+  button.setAttribute("aria-expanded", String(willOpen));
+  if (willOpen) {
+    menu.querySelector("button")?.focus();
+  }
 }
 
 // Renders each endpoint with its current enabled state and safe management actions.
 function renderEndpoints(endpoints) {
   const list = document.getElementById("endpoints-list");
   list.replaceChildren();
+  const hasBlockedDemoEndpoint = isDemoAccount &&
+    endpoints.some((endpoint) => !isDemoReceiverEndpoint(endpoint));
+  document.getElementById("demo-delivery-safety-note").hidden = !hasBlockedDemoEndpoint;
   document.getElementById("endpoint-count").textContent = String(endpoints.length);
   document.getElementById("endpoints-empty").hidden = endpoints.length !== 0;
+  document.getElementById("endpoints-empty").textContent =
+    "No endpoints yet. Add a URL above to start receiving events.";
+  const search = document.getElementById("endpoint-search");
+  search.hidden = endpoints.length <= 5;
+  search.setAttribute("aria-label", "Endpoint search");
 
   for (const endpoint of endpoints) {
     const card = document.createElement("article");
-    card.className = "item-card";
+    card.className = "item-card endpoint-slim-row";
 
-    const top = document.createElement("div");
-    top.className = "item-top";
-    const title = document.createElement("div");
-    title.className = "item-title";
-    title.textContent = endpoint.description || endpoint.url;
-    const state = document.createElement("span");
-    state.className = "endpoint-state";
-    state.textContent = endpoint.enabled ? "Enabled" : "Disabled";
-    top.append(title, state);
+    const blockedForDemo = isDemoAccount && !isDemoReceiverEndpoint(endpoint);
+    const statusDot = document.createElement("span");
+    statusDot.className = `endpoint-status-dot ${blockedForDemo ? "blocked" : endpoint.enabled ? "enabled" : "disabled"}`;
+    statusDot.setAttribute(
+      "aria-label",
+      blockedForDemo ? "Blocked: demo accounts cannot send to external URLs" : endpoint.enabled ? "Enabled" : "Disabled",
+    );
 
-    const subtitle = document.createElement("div");
-    subtitle.className = "item-subtitle";
-    subtitle.textContent = `${endpoint.url} · ${endpoint.event_types.length ? endpoint.event_types.join(", ") : "all event types"}`;
+    const main = document.createElement("div");
+    main.className = "endpoint-main";
+    const name = document.createElement("div");
+    name.className = "endpoint-name";
+    name.textContent = endpoint.description || new URL(endpoint.url).host;
+    const urlLine = document.createElement("div");
+    urlLine.className = "endpoint-url-line";
+    const urlCode = document.createElement("code");
+    urlCode.className = "endpoint-url-code";
+    urlCode.textContent = endpoint.url;
+    const copyButton = document.createElement("button");
+    copyButton.type = "button";
+    copyButton.className = "copy-url-button";
+    copyButton.textContent = "Copy";
+    copyButton.setAttribute("aria-label", `Copy URL for ${name.textContent}`);
+    copyButton.addEventListener("click", () => copyText(endpoint.url, "Endpoint URL copied."));
+    urlLine.append(urlCode, copyButton);
+    main.append(name, urlLine);
+    if (blockedForDemo) {
+      const warning = document.createElement("p");
+      warning.className = "endpoint-blocked-note";
+      warning.textContent = "Demo blocked: external URLs aren't sent.";
+      main.append(warning);
+    }
 
-    const urlForm = document.createElement("form");
-    urlForm.className = "inline-form endpoint-edit";
-    urlForm.dataset.endpointId = endpoint.id;
-    const urlInput = document.createElement("input");
-    urlInput.type = "url";
-    urlInput.value = endpoint.url;
-    urlInput.required = true;
-    urlInput.maxLength = 2048;
-    urlInput.setAttribute("aria-label", "Updated endpoint URL");
-    const saveUrlButton = document.createElement("button");
-    saveUrlButton.type = "submit";
-    saveUrlButton.className = "button button-secondary";
-    saveUrlButton.textContent = "Save URL";
-    urlForm.append(urlInput, saveUrlButton);
-    urlForm.addEventListener("submit", handleEndpointUrlUpdate);
+    const typeSummary = document.createElement("div");
+    typeSummary.className = "endpoint-types-summary";
+    if (endpoint.event_types.length === 0) {
+      const allChip = document.createElement("span");
+      allChip.className = "chip";
+      allChip.textContent = "All events";
+      typeSummary.append(allChip);
+    } else {
+      endpoint.event_types.slice(0, 2).forEach((type) => {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.textContent = type;
+        typeSummary.append(chip);
+      });
+      if (endpoint.event_types.length > 2) {
+        const more = document.createElement("span");
+        more.className = "chip";
+        more.textContent = `+${endpoint.event_types.length - 2}`;
+        typeSummary.append(more);
+      }
+    }
 
-    const actions = document.createElement("div");
-    actions.className = "item-actions";
-    const toggleButton = makeActionButton(endpoint.enabled ? "Disable" : "Enable", "toggle", endpoint.id);
-    const testButton = makeActionButton("Send test", "test", endpoint.id);
-    testButton.disabled = !endpoint.enabled;
-    actions.append(toggleButton, testButton, makeActionButton("Rotate secret", "rotate", endpoint.id));
-    card.append(top, subtitle, urlForm);
+    const menuWrap = document.createElement("div");
+    menuWrap.className = "endpoint-menu-wrap";
+    const menuButton = document.createElement("button");
+    menuButton.type = "button";
+    menuButton.className = "endpoint-menu-button";
+    menuButton.textContent = "...";
+    menuButton.setAttribute("aria-label", `Actions for ${name.textContent}`);
+    menuButton.setAttribute("aria-haspopup", "menu");
+    menuButton.setAttribute("aria-expanded", "false");
+    const menu = document.createElement("div");
+    menu.className = "endpoint-menu";
+    menu.setAttribute("role", "menu");
+    menu.hidden = true;
+    const menuItems = [
+      ...(!blockedForDemo ? [["Edit", "edit"]] : []),
+      [endpoint.enabled ? "Disable" : "Enable", "toggle"],
+      ...(!blockedForDemo ? [["Send test", "test"]] : []),
+      ["Rotate secret", "rotate"],
+      ["Delete", "delete"],
+    ];
+    for (const [label, action] of menuItems) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.textContent = label;
+      item.dataset.endpointAction = action;
+      item.dataset.endpointId = endpoint.id;
+      if (blockedForDemo && action === "toggle" && !endpoint.enabled) {
+        item.disabled = true;
+      }
+      item.addEventListener("click", handleEndpointMenuAction);
+      menu.append(item);
+    }
+    menuButton.addEventListener("click", () => toggleEndpointMenu(menuButton, menu));
+    menuWrap.append(menuButton, menu);
+    card.append(statusDot, main, typeSummary, menuWrap);
+
     const demoMode = getDemoEndpointMode(endpoint);
     if (demoMode) {
       card.append(createDemoFailureSetting(endpoint, demoMode));
     }
-    card.append(actions);
     list.append(card);
   }
 }
@@ -407,9 +717,10 @@ function createDemoFailureSetting(endpoint, mode) {
   toggle.setAttribute("aria-label", "Simulate failure (demo endpoint only)");
   toggle.addEventListener("change", handleDemoFailureToggle);
   const text = document.createElement("span");
-  text.textContent = "Simulate failure (demo endpoint only)";
+  text.textContent = mode === "fail" ? "Failing on purpose" : "Simulate failure";
   const explanation = document.createElement("p");
-  explanation.textContent = "When enabled, this endpoint returns HTTP 500 so you can watch retries.";
+  explanation.textContent =
+    "This switch makes that endpoint answer HTTP 500 so retries can be watched.";
   label.append(toggle, text);
   setting.append(label, explanation);
   return setting;
@@ -470,15 +781,47 @@ function makeActionButton(label, action, resourceId) {
 }
 
 // Loads the newest events for the selected project.
-async function loadEvents() {
-  const result = await requestApi("/v1/events?limit=10");
-  renderEvents(result.events);
+async function loadEvents(reset = true) {
+  if (reset) eventsPage = 1;
+  document.getElementById("events-page-summary").textContent = "Loading events...";
+  const typeQuery = eventTypeFilter ? `&type=${encodeURIComponent(eventTypeFilter)}` : "";
+  const result = await requestApi(`/v1/events?page=${eventsPage}&limit=20${typeQuery}`);
+  renderEventTypeFilter(result.available_types);
+  renderEvents(result.events, reset);
+  const loaded = reset ? result.events.length : document.querySelectorAll("#events-list .event-link").length;
+  const total = result.pagination.total;
+  document.getElementById("events-page-summary").textContent =
+    total === 0 ? "No more events" : `Showing ${Math.min(loaded, total)} of ${total}`;
+  document.getElementById("events-load-more").hidden =
+    loaded >= total;
+}
+
+// Populates the type filter from project-wide types, not just the current page.
+function renderEventTypeFilter(types) {
+  const select = document.getElementById("event-filter");
+  const selectedType = eventTypeFilter;
+  select.replaceChildren();
+  const allOption = document.createElement("option");
+  allOption.value = "";
+  allOption.textContent = "All event types";
+  select.append(allOption);
+  for (const type of types) {
+    const option = document.createElement("option");
+    option.value = type;
+    option.textContent = type;
+    select.append(option);
+  }
+  if (selectedType && !types.includes(selectedType)) {
+    eventTypeFilter = "";
+    persistDashboardState();
+  }
+  select.value = eventTypeFilter;
 }
 
 // Renders event rows with a button to inspect their delivery statuses.
-function renderEvents(events) {
+function renderEvents(events, reset = true) {
   const list = document.getElementById("events-list");
-  list.replaceChildren();
+  if (reset) list.replaceChildren();
   document.getElementById("events-empty").hidden = events.length !== 0;
 
   for (const event of events) {
@@ -593,23 +936,37 @@ function renderEventDeliveries(deliveries) {
 }
 
 // Loads the newest deliveries with the selected project-local status filter.
-async function loadDeliveries() {
-  const statusQuery = deliveryStatusFilter ? `&status=${encodeURIComponent(deliveryStatusFilter)}` : "";
-  const result = await requestApi(`/v1/deliveries?limit=10${statusQuery}`);
-  renderDeliveries(result.deliveries);
+async function loadDeliveries(reset = true) {
+  if (reset) deliveriesPage = 1;
+  document.getElementById("deliveries-page-summary").textContent = "Loading deliveries...";
+  const status = deliveryStatusSelect;
+  const statusQuery = status ? `&status=${encodeURIComponent(status)}` : "";
+  const endpointQuery = deliveryEndpointFilter
+    ? `&endpoint_id=${encodeURIComponent(deliveryEndpointFilter)}`
+    : "";
+  const result = await requestApi(
+    `/v1/deliveries?page=${deliveriesPage}&limit=20${statusQuery}${endpointQuery}`,
+  );
+  renderDeliveries(result.deliveries, reset);
+  const loaded = reset
+    ? result.deliveries.length
+    : document.querySelectorAll("#deliveries-list .item-card").length;
+  const total = result.pagination.total;
+  document.getElementById("deliveries-page-summary").textContent =
+    total === 0 ? "No more deliveries" : `Showing ${Math.min(loaded, total)} of ${total}`;
+  document.getElementById("deliveries-load-more").hidden =
+    loaded >= total;
 }
 
 // Renders delivery status, retry timing, attempt details, and replay for completed deliveries.
-function renderDeliveries(deliveries) {
+function renderDeliveries(deliveries, reset = true) {
   const list = document.getElementById("deliveries-list");
-  list.replaceChildren();
+  if (reset) list.replaceChildren();
   const empty = document.getElementById("deliveries-empty");
   empty.hidden = deliveries.length !== 0;
-  empty.textContent = deliveryStatusFilter
-    ? "No failed deliveries in this project."
-    : "No deliveries yet. Send an event that matches an endpoint.";
-  document.getElementById("delivery-filter-all").setAttribute("aria-pressed", String(!deliveryStatusFilter));
-  document.getElementById("delivery-filter-failed").setAttribute("aria-pressed", String(deliveryStatusFilter === "failed"));
+  empty.textContent = deliveryStatusSelect
+    ? `No ${deliveryStatusSelect} deliveries in this project.`
+    : "No deliveries yet.";
 
   for (const delivery of deliveries) {
     const card = document.createElement("article");
@@ -740,16 +1097,6 @@ function renderAttemptActions(delivery) {
   }
 }
 
-// Filters the delivery list to all recent deliveries or terminal failures.
-async function handleDeliveryFilter(event) {
-  deliveryStatusFilter = event.currentTarget.id === "delivery-filter-failed" ? "failed" : "";
-  try {
-    await loadDeliveries();
-  } catch (error) {
-    showMessage("dashboard-message", getErrorMessage(error));
-  }
-}
-
 // Formats API timestamps using the viewer's local timezone.
 function formatDate(value) {
   return new Date(value).toLocaleString();
@@ -775,13 +1122,25 @@ async function handleCreateProject(event) {
 // Adds an endpoint and displays its one-time signing secret in a safe text-only dialog.
 async function handleCreateEndpoint(event) {
   event.preventDefault();
-  const eventTypes = [];
-  const enteredTypes = document.getElementById("endpoint-types").value.split(",");
-  for (const enteredType of enteredTypes) {
-    const eventType = enteredType.trim();
-    if (eventType.length > 0) {
-      eventTypes.push(eventType);
-    }
+  if (isDemoAccount) {
+    showMessage("dashboard-message", "Demo accounts cannot add external endpoints.");
+    return;
+  }
+  const urlField = document.getElementById("endpoint-url");
+  const urlError = urlField.value.trim().length === 0 ? "Enter the endpoint URL." : "";
+  setFieldError("endpoint-url", "endpoint-url-error", urlError);
+  if (urlError) {
+    urlField.focus();
+    return;
+  }
+
+  const eventTypes = [...endpointTypeChips];
+  const typedTypes = document.getElementById("endpoint-types").value
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  for (const eventType of typedTypes) {
+    if (!eventTypes.includes(eventType)) eventTypes.push(eventType);
   }
   const body = {
     url: document.getElementById("endpoint-url").value.trim(),
@@ -790,16 +1149,92 @@ async function handleCreateEndpoint(event) {
   };
 
   try {
+    const existing = projectEndpoints.find((endpoint) => endpoint.url === body.url);
+    if (existing) {
+      const result = await requestApi(`/v1/endpoints/${encodeURIComponent(existing.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ event_types: eventTypes }),
+      });
+      rememberEndpointUrl(existing.url);
+      document.getElementById("endpoint-form").reset();
+      clearEndpointTypeChips();
+      showMessage("dashboard-message", "Endpoint event types updated.", true);
+      await loadEndpoints();
+      return;
+    }
+
     const result = await requestApi("/v1/endpoints", {
       method: "POST",
       body: JSON.stringify(body),
     });
+    rememberEndpointUrl(body.url);
     document.getElementById("endpoint-form").reset();
+    clearEndpointTypeChips();
     displayOneTimeSecret(result.secret);
     showMessage("dashboard-message", "Endpoint created.", true);
     await loadEndpoints();
   } catch (error) {
-    showMessage("dashboard-message", getErrorMessage(error));
+    showMessage("endpoint-form-message", getErrorMessage(error));
+  }
+}
+
+function clearEndpointTypeChips() {
+  endpointTypeChips.splice(0);
+  renderEndpointTypeChips();
+  document.getElementById("endpoint-types-all").setAttribute("aria-pressed", "true");
+}
+
+function renderEndpointTypeChips() {
+  const list = document.getElementById("endpoint-type-chips");
+  list.replaceChildren();
+  for (const eventType of endpointTypeChips) {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = eventType;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `Remove ${eventType}`);
+    remove.addEventListener("click", () => {
+      const index = endpointTypeChips.indexOf(eventType);
+      if (index >= 0) endpointTypeChips.splice(index, 1);
+      renderEndpointTypeChips();
+      document.getElementById("endpoint-types-all").setAttribute(
+        "aria-pressed",
+        String(endpointTypeChips.length === 0),
+      );
+    });
+    chip.append(remove);
+    list.append(chip);
+  }
+  document.getElementById("endpoint-types-all").setAttribute(
+    "aria-pressed",
+    String(endpointTypeChips.length === 0),
+  );
+}
+
+function addEndpointTypeChip(value) {
+  const eventType = value.trim();
+  if (!/^[a-z0-9_.-]{1,64}$/.test(eventType)) return false;
+  if (!endpointTypeChips.includes(eventType)) endpointTypeChips.push(eventType);
+  renderEndpointTypeChips();
+  return true;
+}
+
+function updateDuplicateEndpointMessage() {
+  const url = document.getElementById("endpoint-url").value.trim();
+  const existing = projectEndpoints.find((endpoint) => endpoint.url === url);
+  const message = document.getElementById("endpoint-duplicate-message");
+  const submit = document.getElementById("endpoint-submit");
+  if (existing) {
+    message.hidden = false;
+    message.textContent =
+      `Already registered as ${existing.description || new URL(existing.url).host}. This updates its event types instead of adding a copy`;
+    submit.textContent = "Update event types";
+  } else {
+    message.hidden = true;
+    message.textContent = "";
+    submit.textContent = "Add endpoint";
   }
 }
 
@@ -831,30 +1266,65 @@ function displayOneTimeSecret(secret) {
 // Sends a project event after confirming its JSON data is an object.
 async function handleCreateEvent(event) {
   event.preventDefault();
+  if (!isDemoAccount) {
+    showMessage("dashboard-message", "Manual event sending is available only in the demo account.");
+    return;
+  }
+  const typeField = document.getElementById("event-type");
+  const typeError = typeField.value.trim().length === 0 ? "Enter an event type." : "";
+  setFieldError("event-type", "event-type-error", typeError);
+  if (typeError) {
+    typeField.focus();
+    return;
+  }
+
+  const eventType = typeField.value.trim();
+  const matches = getMatchingEndpoints(eventType);
+  if (matches.length === 0 && !noMatchConfirmed) {
+    noMatchConfirmed = true;
+    document.querySelector("#event-form button[type='submit']").textContent = "Confirm and send";
+    document.getElementById("event-no-match-warning").hidden = false;
+    typeField.focus();
+    return;
+  }
+
+  const dataField = document.getElementById("event-data");
   let data;
   try {
-    data = JSON.parse(document.getElementById("event-data").value);
+    data = dataField.value.trim().length === 0 ? {} : JSON.parse(dataField.value);
   } catch {
-    showMessage("dashboard-message", "Event data must be valid JSON.");
+    setFieldError("event-data", "event-data-error", "Event data must be valid JSON.");
+    dataField.focus();
     return;
   }
 
   if (data === null || Array.isArray(data) || typeof data !== "object") {
-    showMessage("dashboard-message", "Event data must be a JSON object.");
+    setFieldError("event-data", "event-data-error", "Event data must be a JSON object.");
+    dataField.focus();
     return;
   }
+  setFieldError("event-data", "event-data-error", "");
 
-  const body = {
-    type: document.getElementById("event-type").value.trim(),
-    data,
-  };
+  const body = { type: document.getElementById("event-type").value.trim() };
+  if (dataField.value.trim().length > 0) {
+    body.data = data;
+  }
   try {
     const result = await requestApi("/v1/events", {
       method: "POST",
       body: JSON.stringify(body),
     });
+    rememberEventType(eventType);
+    lastSentEventId = result.event_id;
+    lastSentEventType = eventType;
+    noMatchConfirmed = false;
     document.getElementById("event-form").reset();
-    document.getElementById("event-data").value = "{}";
+    document.querySelector("#event-form button[type='submit']").textContent = "Send event";
+    updateEventDeliveryPreview();
+    const sendResult = document.getElementById("event-send-result");
+    sendResult.hidden = false;
+    document.getElementById("event-send-result-text").textContent =
+      `Event ${result.event_id} was accepted with ${result.deliveries_created} delivery(ies) created.`;
     showMessage("dashboard-message", `Event accepted. ${result.deliveries_created} deliveries queued.`, true);
     await Promise.all([loadEvents(), loadDeliveries()]);
   } catch (error) {
@@ -906,10 +1376,109 @@ async function handleResourceAction(event) {
   }
 }
 
+// Opens one endpoint action from the compact row menu.
+async function handleEndpointMenuAction(event) {
+  const item = event.currentTarget;
+  const action = item.dataset.endpointAction;
+  const endpointId = item.dataset.endpointId;
+  const endpoint = projectEndpoints.find((value) => value.id === endpointId);
+  if (!endpoint) return;
+  item.closest(".endpoint-menu").hidden = true;
+
+  if (action === "edit") {
+    openEndpointEditDialog(endpoint);
+    return;
+  }
+  if (action === "toggle") {
+    try {
+      await requestApi(`/v1/endpoints/${encodeURIComponent(endpointId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: !endpoint.enabled }),
+      });
+      await loadEndpoints();
+      showMessage("dashboard-message", endpoint.enabled ? "Endpoint disabled." : "Endpoint enabled.", true);
+    } catch (error) {
+      showMessage("dashboard-message", getErrorMessage(error));
+    }
+    return;
+  }
+  if (action === "test") {
+    try {
+      await requestApi(`/v1/endpoints/${encodeURIComponent(endpointId)}/test`, { method: "POST" });
+      await loadDeliveries();
+      showMessage("dashboard-message", "Test event queued.", true);
+    } catch (error) {
+      showMessage("dashboard-message", getErrorMessage(error));
+    }
+    return;
+  }
+  if (action === "rotate") {
+    openEndpointConfirmation(
+      "Rotate signing secret",
+      `Rotate the secret for ${endpoint.description || new URL(endpoint.url).host}? The old secret will stop working.`,
+      "Rotate secret",
+      async () => {
+        try {
+          const result = await requestApi(`/v1/endpoints/${encodeURIComponent(endpointId)}/rotate-secret`, { method: "POST" });
+          displayOneTimeSecret(result.secret);
+          showMessage("dashboard-message", "Endpoint secret rotated.", true);
+        } catch (error) {
+          showMessage("dashboard-message", getErrorMessage(error));
+        }
+      },
+    );
+    return;
+  }
+  if (action === "delete") {
+    openEndpointConfirmation(
+      "Delete endpoint",
+      `Delete ${endpoint.description || new URL(endpoint.url).host}? Existing delivery history remains, but new events will stop using this endpoint.`,
+      "Delete",
+      async () => {
+        try {
+          await requestApi(`/v1/endpoints/${encodeURIComponent(endpointId)}`, { method: "DELETE" });
+          rememberEndpointUrl(endpoint.url);
+          await loadEndpoints();
+          showMessage("dashboard-message", "Endpoint deleted.", true);
+        } catch (error) {
+          showMessage("dashboard-message", getErrorMessage(error));
+        }
+      },
+    );
+  }
+}
+
+function openEndpointConfirmation(title, message, actionLabel, action) {
+  document.getElementById("endpoint-confirm-title").textContent = title;
+  document.getElementById("endpoint-confirm-message").textContent = message;
+  document.getElementById("endpoint-confirm-action").textContent = actionLabel;
+  document.getElementById("endpoint-confirm-action").onclick = async () => {
+    document.getElementById("endpoint-confirm-dialog").close();
+    await action();
+  };
+  document.getElementById("endpoint-confirm-dialog").showModal();
+}
+
+function openEndpointEditDialog(endpoint) {
+  document.getElementById("endpoint-edit-title").textContent =
+    `Edit ${endpoint.description || new URL(endpoint.url).host}`;
+  document.getElementById("endpoint-edit-url").value = endpoint.url;
+  document.getElementById("endpoint-edit-name").value = endpoint.description || "";
+  document.getElementById("endpoint-edit-types").value = endpoint.event_types.join(", ");
+  document.getElementById("endpoint-edit-form").dataset.endpointId = endpoint.id;
+  document.getElementById("endpoint-edit-dialog").showModal();
+}
+
 // Loads the newly selected project's private endpoints, events, and deliveries.
 async function handleProjectChange(event) {
   activeProjectId = event.currentTarget.value;
-  deliveryStatusFilter = "";
+  deliveryStatusSelect = "";
+  eventTypeFilter = "";
+  deliveryEndpointFilter = "";
+  document.getElementById("event-filter").value = "";
+  document.getElementById("delivery-status-filter").value = "";
+  document.getElementById("delivery-endpoint-filter").value = "";
+  persistDashboardState();
   showMessage("dashboard-message", "");
   try {
     await loadProjectData();
@@ -938,8 +1507,140 @@ document.getElementById("logout-button").addEventListener("click", handleLogout)
 document.getElementById("project-select").addEventListener("change", handleProjectChange);
 document.getElementById("project-form").addEventListener("submit", handleCreateProject);
 document.getElementById("endpoint-form").addEventListener("submit", handleCreateEndpoint);
+document.getElementById("endpoint-url").addEventListener("input", updateDuplicateEndpointMessage);
+document.getElementById("endpoint-name-toggle").addEventListener("click", (event) => {
+  const button = event.currentTarget;
+  const field = document.getElementById("endpoint-name-field");
+  const shouldOpen = field.hidden;
+  field.hidden = !shouldOpen;
+  button.setAttribute("aria-expanded", String(shouldOpen));
+  button.textContent = shouldOpen ? "Hide name" : "Add a name";
+  if (shouldOpen) document.getElementById("endpoint-description").focus();
+});
+document.getElementById("endpoint-types-all").addEventListener("click", () => {
+  clearEndpointTypeChips();
+  document.getElementById("endpoint-types").value = "";
+});
+document.getElementById("endpoint-types").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === ",") {
+    event.preventDefault();
+    if (addEndpointTypeChip(event.currentTarget.value)) event.currentTarget.value = "";
+  }
+});
+document.getElementById("endpoint-types").addEventListener("blur", (event) => {
+  if (addEndpointTypeChip(event.currentTarget.value)) event.currentTarget.value = "";
+});
+document.getElementById("endpoint-search").addEventListener("input", (event) => {
+  const query = event.currentTarget.value.trim().toLowerCase();
+  document.querySelectorAll("#endpoints-list .endpoint-slim-row").forEach((row) => {
+    row.hidden = query.length > 0 &&
+      !row.textContent.toLowerCase().includes(query);
+  });
+});
+document.getElementById("endpoint-edit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const endpointId = event.currentTarget.dataset.endpointId;
+  const url = document.getElementById("endpoint-edit-url").value.trim();
+  const name = document.getElementById("endpoint-edit-name").value.trim();
+  const types = document.getElementById("endpoint-edit-types").value
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  if (!url) {
+    setFieldError("endpoint-edit-url", "endpoint-edit-url-error", "Enter the endpoint URL.");
+    document.getElementById("endpoint-edit-url").focus();
+    return;
+  }
+  setFieldError("endpoint-edit-url", "endpoint-edit-url-error", "");
+  try {
+    await requestApi(`/v1/endpoints/${encodeURIComponent(endpointId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ url, description: name || null, event_types: types }),
+    });
+    document.getElementById("endpoint-edit-dialog").close();
+    await loadEndpoints();
+    showMessage("dashboard-message", "Endpoint updated.", true);
+  } catch (error) {
+    setFieldError("endpoint-edit-url", "endpoint-edit-url-error", getErrorMessage(error));
+  }
+});
+document.getElementById("endpoint-confirm-cancel").addEventListener("click", () => {
+  document.getElementById("endpoint-confirm-dialog").close();
+});
+document.querySelectorAll("[data-close-dialog]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.getElementById(button.dataset.closeDialog).close();
+  });
+});
+document.getElementById("copy-secret-button").addEventListener("click", async () => {
+  await copyText(document.getElementById("secret-value").textContent, "Endpoint secret copied.");
+});
 document.getElementById("event-form").addEventListener("submit", handleCreateEvent);
+document.getElementById("event-type").addEventListener("input", updateEventDeliveryPreview);
+document.getElementById("event-data").addEventListener("input", (event) => {
+  setFieldError("event-data", "event-data-error", "");
+});
+document.getElementById("insert-event-example").addEventListener("click", () => {
+  document.getElementById("event-data").value = '{ "orderId": "ORD-1042" }';
+  setFieldError("event-data", "event-data-error", "");
+});
+document.getElementById("scroll-to-event").addEventListener("click", async () => {
+  if (!lastSentEventId) return;
+  eventTypeFilter = lastSentEventType;
+  persistDashboardState();
+  await loadEvents();
+  const eventButton = document.querySelector(
+    `#events-list .event-link[data-event-id="${CSS.escape(lastSentEventId)}"]`,
+  );
+  if (eventButton) {
+    eventButton.scrollIntoView({ behavior: "smooth", block: "center" });
+  } else {
+    document.getElementById("events-list").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+});
 document.getElementById("refresh-button").addEventListener("click", handleRefresh);
-document.getElementById("delivery-filter-all").addEventListener("click", handleDeliveryFilter);
-document.getElementById("delivery-filter-failed").addEventListener("click", handleDeliveryFilter);
+document.getElementById("event-filter").addEventListener("change", (event) => {
+  eventTypeFilter = event.currentTarget.value;
+  persistDashboardState();
+  loadEvents(true).catch((error) => showMessage("dashboard-message", getErrorMessage(error)));
+});
+document.getElementById("events-load-more").addEventListener("click", () => {
+  eventsPage += 1;
+  loadEvents(false).catch((error) => showMessage("dashboard-message", getErrorMessage(error)));
+});
+document.getElementById("deliveries-load-more").addEventListener("click", () => {
+  deliveriesPage += 1;
+  loadDeliveries(false).catch((error) => showMessage("dashboard-message", getErrorMessage(error)));
+});
+document.getElementById("delivery-status-filter").addEventListener("change", (event) => {
+  deliveryStatusSelect = event.currentTarget.value;
+  document.getElementById("delivery-filter-disclosure").open = false;
+  updateDeliveryFilterSummary();
+  persistDashboardState();
+  loadDeliveries(true).catch((error) => showMessage("dashboard-message", getErrorMessage(error)));
+});
+document.getElementById("delivery-endpoint-filter").addEventListener("change", (event) => {
+  deliveryEndpointFilter = event.currentTarget.value;
+  document.getElementById("delivery-filter-disclosure").open = false;
+  updateDeliveryFilterSummary();
+  persistDashboardState();
+  loadDeliveries(true).catch((error) => showMessage("dashboard-message", getErrorMessage(error)));
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".endpoint-menu-wrap")) {
+    document.querySelectorAll(".endpoint-menu").forEach((menu) => {
+      menu.hidden = true;
+    });
+    document.querySelectorAll(".endpoint-menu-button").forEach((button) => {
+      button.setAttribute("aria-expanded", "false");
+    });
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    document.querySelectorAll(".endpoint-menu").forEach((menu) => {
+      menu.hidden = true;
+    });
+  }
+});
 loadDashboard();

@@ -87,9 +87,10 @@ async function checkDeliveryRoutes(): Promise<void> {
   );
 
   const deliveryList = await ownerA
-    .get("/v1/deliveries?status=failed")
+    .get(`/v1/deliveries?status=failed&endpoint_id=${endpointAId}&limit=1&page=1`)
     .set("X-Project-Id", projectAId);
   expect(deliveryList.status).toBe(200);
+  expect(deliveryList.body.pagination).toMatchObject({ page: 1, limit: 1, total: 1 });
   expect(deliveryList.body.deliveries.map((delivery: { id: string }) => delivery.id))
     .toContain(deliveryId);
 

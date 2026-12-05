@@ -31,7 +31,11 @@ PostgreSQL stores the event queue and attempt history. The worker claims due row
 - SSRF checks resolve and pin public destination addresses; loopback is opt-in for development only.
 - API keys are stored as hashes; endpoint signing secrets are encrypted at rest.
 - The dashboard shows recent events, endpoint state, delivery status, attempts, and replay actions.
-- Event details and attempt history are available in accessible dialogs; failed deliveries can be filtered and replayed. Login and registration have separate views.
+- Event details and attempt history are available in accessible dialogs; event types can be filtered with a project-wide selector, and delivery status/endpoint filters are tucked into one disclosure.
+- The dashboard keeps project, delivery-tab, event-filter, and delivery-filter state in the URL and account-local browser storage.
+- Endpoint URLs are unique per project. The dashboard offers recent URLs, removable event-type chips, slim endpoint rows, and an accessible action menu.
+- Event and delivery lists use 20-row pagination with totals and scrollable panels.
+- Endpoint event types are subscriptions: **All events** receives every project event; choosing types limits delivery to exact matches. Manual event sending is available only in the configured demo account. Demo accounts can deliver only to their built-in local receiver; external endpoint creation, activation, testing, replay, event fan-out, and worker sends are blocked. Existing external demo endpoints and queued deliveries are left unchanged and are never sent. Normal accounts use the dashboard to configure endpoints and monitor events and deliveries; production applications send events server-to-server using `POST /v1/events` and the project's API key.
 
 ## Quick start
 
@@ -59,7 +63,7 @@ npm run seed
 
 The script prints the demo email and project ID, never the password or endpoint keys. The login instructions are in [docs/demo-login.md](./docs/demo-login.md). It creates two signed demo receiver endpoints and 40 events with representative success, retry, and failure histories. These seeded attempt rows are sample history, not performance measurements.
 
-In development, `ENABLE_DEMO_RECEIVER=true` enables the built-in signed receiver, and `ALLOW_LOCAL_ENDPOINTS=true` permits its loopback URL. Both are rejected in production. Do not seed demo accounts or sample data into a firm production database. The dashboard shows a failure toggle only for the seeded `Retry and failure demo` endpoint. It switches that receiver between HTTP 200 and HTTP 500 so retries can be observed. Real endpoints are contacted at their configured URLs and use the same signing, retry, failure, and replay behavior. There is no separate demo page or terminal walkthrough command; `npm run seed` creates the demo data.
+In development, `ENABLE_DEMO_RECEIVER=true` enables the built-in signed receiver, and `ALLOW_LOCAL_ENDPOINTS=true` permits its loopback URL. Both are rejected in production. Do not seed demo accounts or sample data into a firm production database. The dashboard shows a failure toggle only for the seeded `Retry and failure demo` endpoint. It switches that receiver between HTTP 200 and HTTP 500 so retries can be observed. Only normal accounts can configure real external endpoints; the demo account cannot send webhook requests to arbitrary destinations. There is no separate demo page or terminal walkthrough command; `npm run seed` creates the demo data.
 
 ## Problems I solved
 

@@ -124,3 +124,22 @@
 - Reworked deployment guidance to use provider-managed secrets, always-on services, pre-deploy migrations, backups, and a separate worker. Added production dependency auditing to CI.
 - Tests: typecheck, all 31 tests, build, `npm audit --omit=dev`, and Compose validation passed. The local API, database, and worker are healthy; the existing database volume was preserved.
 - Unfinished: no provider deployment, hosted database restore drill, shared rate-limit store, MFA/SSO/password recovery, or independent firm security review has been completed. Do not describe this portfolio MVP as certified or firm-ready.
+
+## Stage 11 — Dashboard investigations and usability pass — In progress
+
+- Investigated and corrected placeholder-as-value behavior in the dashboard: endpoint URLs and event types start empty, event data starts empty, and required fields show inline errors and receive focus.
+- Added project, delivery-tab, event-filter, and delivery-endpoint URL/localStorage persistence with account/project scoping and quiet fallback.
+- Added application-level duplicate URL rejection per project and update-instead-of-copy behavior for matching endpoint URLs.
+- Rebuilt the endpoints panel as a compact URL/type row, recent URL datalist, removable event chips, slim rows, search, accessible menu, edit dialog, and confirmation dialogs.
+- Added live send matching previews, recent event types, JSON-object validation, no-match second-click confirmation, and send-result details.
+- Added event/delivery pagination totals, 20-row Load more controls, status/endpoint/type filters, and scrollable lists and attempt history.
+- Added the exact placeholder text sweep, one placeholder color variable, and accessible form attributes across the dashboard.
+- Left `EVENT_RETENTION_DAYS` and cleanup implementation unimplemented; only the proposed safety and testing approach is documented.
+- Left the existing `"Production events"` / `https://example.com/webhooks` demo-account endpoint unchanged. It was identified in the live database and was not deleted.
+- Final automated verification: `npm run typecheck` passed, `npm run build` passed, JavaScript syntax passed, and all 31 PostgreSQL-backed tests passed after the Compose worker was paused to prevent test-delivery claiming.
+- The project has no `lint` npm script, so no separate lint command was available.
+- Manual browser checks at 360px/768px, brand-new-account/demo-account interaction, and visual light/dark placeholder contrast were not performed by an available browser automation session.
+- Fixed endpoint add-row overflow by replacing fixed URL/type column minimums with fluid grid columns and explicit grid areas. Verified no document or panel overflow at 360px, 768px, and 1058px.
+- Normal owner accounts now have a monitoring/configuration dashboard only; manual event sending is shown only for the configured demo account. Authentication responses expose a boolean demo-account flag, not the configured demo email.
+- Demo accounts are now restricted to the built-in local receiver: endpoint creation and unsafe endpoint activation/test/replay are rejected, event fan-out excludes external destinations, and the worker refuses to claim existing external demo deliveries without changing their rows. The dashboard visibly marks those endpoints as blocked and explains that queued deliveries remain untouched.
+- Replaced the duplicate Events text searches with a project-wide event-type dropdown backed by the additive `available_types` field on `GET /v1/events`. Delivery status and endpoint selectors now sit inside one collapsed Filters disclosure, with the redundant Recent/Failed controls removed.

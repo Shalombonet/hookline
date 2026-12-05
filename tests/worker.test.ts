@@ -8,6 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { config } from "../src/config";
 import { pool } from "../src/db/pool";
 import { encryptEndpointSecret } from "../src/services/endpointSecrets";
 import { startDeliveryWorker, type DeliveryWorkerHandle } from "../src/services/delivery";
@@ -183,8 +184,7 @@ async function closeTestResources(): Promise<void> {
 }
 
 // Creates a test owner and project that workers can safely target.
-async function createProjectFixture(): Promise<string> {
-  const email = `worker-${randomUUID()}@hookline.test`;
+async function createProjectFixture(email = `worker-${randomUUID()}@hookline.test`): Promise<string> {
   testEmails.push(email);
   const user = await pool.query<{ id: string }>(
     "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id",
@@ -521,6 +521,34 @@ describe("delivery worker", () => {
         .toBe(false);
     } finally {
       await worker.stop();
+    }
+  });
+
+  it("does not claim or send a pre-existing demo delivery to an external URL", async () => {
+    const previousDemoEmail = config.DEMO_EMAIL;
+    const demoEmail = `demo-worker-${randomUUID()}@hookline.test`;
+    config.DEMO_EMAIL = demoEmail;
+    let worker: DeliveryWorkerHandle | undefined;
+
+    try {
+      const projectId = await createProjectFixture(demoEmail);
+      const fixture = await createDeliveryFixture(`${receiverBaseUrl}/blocked-demo`, projectId);
+      worker = startDeliveryWorker({ projectId });
+      await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+      const delivery = await pool.query<{ status: string; attempt_count: number }>(
+        "SELECT status, attempt_count FROM deliveries WHERE id = $1",
+        [fixture.deliveryId],
+      );
+
+      expect(delivery.rows[0]).toEqual({ status: "pending", attempt_count: 0 });
+      expect(
+        receivedRequests.some(
+          (received) => received.headers["webhook-id"] === fixture.eventId,
+        ),
+      ).toBe(false);
+    } finally {
+      await worker?.stop();
+      config.DEMO_EMAIL = previousDemoEmail;
     }
   });
 

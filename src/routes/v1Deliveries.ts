@@ -2,12 +2,14 @@
 import type { RequestHandler } from "express";
 import { Router } from "express";
 import { z } from "zod";
+import { config } from "../config";
 import { pool } from "../db/pool";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { requireCsrfHeader } from "../middleware/csrf";
 import { authenticateProjectScope } from "../middleware/projectScope";
 import { apiKeyRateLimiter, projectIpRateLimiter } from "../middleware/projectRateLimit";
 import { validateEmptyBody, validateEmptyQuery } from "../middleware/validation";
+import { isDemoReceiverEndpointUrl } from "../services/endpointSecurity";
 
 const router = Router();
 const deliveryIdSchema = z.string().uuid();
@@ -15,6 +17,7 @@ const listDeliveriesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.enum(["pending", "processing", "succeeded", "failed"]).optional(),
+  endpoint_id: z.string().uuid().optional(),
 }).strict();
 
 interface DeliveryRow {
@@ -70,8 +73,9 @@ const listDeliveries: RequestHandler = asyncHandler(async function listDeliverie
     return;
   }
 
-  const { page, limit, status } = parsedQuery.data;
-  const result = await pool.query<DeliveryRow>(
+  const { page, limit, status, endpoint_id } = parsedQuery.data;
+  const [result, countResult] = await Promise.all([
+    pool.query<DeliveryRow>(
     `SELECT delivery.id, delivery.event_id, delivery.endpoint_id, delivery.status,
             delivery.attempt_count, delivery.replay_count, delivery.next_attempt_at,
             delivery.last_status_code, delivery.last_error, delivery.created_at, delivery.updated_at
@@ -80,12 +84,27 @@ const listDeliveries: RequestHandler = asyncHandler(async function listDeliverie
      INNER JOIN endpoints AS endpoint ON endpoint.id = delivery.endpoint_id
      WHERE event.project_id = $1 AND endpoint.project_id = $1
        AND ($2::text IS NULL OR delivery.status = $2)
+       AND ($5::uuid IS NULL OR delivery.endpoint_id = $5)
      ORDER BY delivery.created_at DESC, delivery.id DESC
      LIMIT $3 OFFSET $4`,
-    [projectId, status ?? null, limit, (page - 1) * limit],
-  );
+    [projectId, status ?? null, limit, (page - 1) * limit, endpoint_id ?? null],
+    ),
+    pool.query<{ total: string }>(
+      `SELECT count(*) AS total
+       FROM deliveries AS delivery
+       INNER JOIN events AS event ON event.id = delivery.event_id
+       INNER JOIN endpoints AS endpoint ON endpoint.id = delivery.endpoint_id
+       WHERE event.project_id = $1 AND endpoint.project_id = $1
+         AND ($2::text IS NULL OR delivery.status = $2)
+         AND ($3::uuid IS NULL OR delivery.endpoint_id = $3)`,
+      [projectId, status ?? null, endpoint_id ?? null],
+    ),
+  ]);
 
-  response.status(200).json({ deliveries: result.rows, pagination: { page, limit } });
+  response.status(200).json({
+    deliveries: result.rows,
+    pagination: { page, limit, total: Number(countResult.rows[0].total) },
+  });
 });
 
 // Returns delivery details and only its attempts when the project owns the event and endpoint.
@@ -121,7 +140,7 @@ const getDelivery: RequestHandler = asyncHandler(async function getDelivery(requ
      INNER JOIN deliveries AS delivery ON delivery.id = attempt.delivery_id
      INNER JOIN events AS event ON event.id = delivery.event_id
      WHERE attempt.delivery_id = $1 AND event.project_id = $2
-     ORDER BY attempt.replay_number ASC, attempt.attempt_number ASC`,
+     ORDER BY attempt.replay_number DESC, attempt.attempt_number DESC`,
     [delivery.id, projectId],
   );
 
@@ -134,6 +153,34 @@ const replayDelivery: RequestHandler = asyncHandler(async function replayDeliver
 
   if (!projectId) {
     response.status(401).json({ error: "Project authentication required" });
+    return;
+  }
+
+  const deliveryScope = await pool.query<{
+    endpoint_id: string;
+    endpoint_url: string;
+    is_demo_account: boolean;
+  }>(
+    `SELECT endpoint.id AS endpoint_id,
+            endpoint.url AS endpoint_url,
+            lower(owner.email) = lower($3) AS is_demo_account
+     FROM deliveries AS delivery
+     INNER JOIN events AS event ON event.id = delivery.event_id
+     INNER JOIN endpoints AS endpoint ON endpoint.id = delivery.endpoint_id
+     INNER JOIN projects AS project ON project.id = endpoint.project_id
+     INNER JOIN users AS owner ON owner.id = project.user_id
+     WHERE delivery.id = $1 AND event.project_id = $2 AND endpoint.project_id = $2`,
+    [request.params.id, projectId, config.DEMO_EMAIL],
+  );
+  const scopedDelivery = deliveryScope.rows[0];
+
+  if (
+    scopedDelivery?.is_demo_account &&
+    !isDemoReceiverEndpointUrl(scopedDelivery.endpoint_url, scopedDelivery.endpoint_id)
+  ) {
+    response.status(403).json({
+      error: "Demo accounts cannot replay deliveries to external endpoints.",
+    });
     return;
   }
 

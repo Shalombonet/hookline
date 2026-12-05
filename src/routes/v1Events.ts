@@ -2,8 +2,8 @@
 import type { RequestHandler } from "express";
 import { Router } from "express";
 import { z } from "zod";
-import { pool } from "../db/pool";
 import { config } from "../config";
+import { pool } from "../db/pool";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { requireCsrfHeader } from "../middleware/csrf";
 import { authenticateProjectScope } from "../middleware/projectScope";
@@ -44,7 +44,15 @@ const createEvent: RequestHandler = asyncHandler(async function createEvent(requ
   const parsedBody = createEventSchema.safeParse(request.body);
 
   if (!parsedBody.success) {
-    response.status(400).json({ error: "Event type or data is invalid" });
+    const typeIssue = parsedBody.error.issues.find((issue) => issue.path[0] === "type");
+    const dataIssue = parsedBody.error.issues.find((issue) => issue.path[0] === "data");
+    response.status(400).json({
+      error: typeIssue
+        ? "Enter a valid event type."
+        : dataIssue
+          ? "Event data must be a JSON object."
+          : "Event type or data is invalid",
+    });
     return;
   }
 
@@ -124,8 +132,23 @@ const createEvent: RequestHandler = asyncHandler(async function createEvent(requ
        WHERE endpoint.project_id = $2
          AND endpoint.enabled = true
          AND (cardinality(endpoint.event_types) = 0 OR $3 = ANY(endpoint.event_types))
+         AND (
+           NOT EXISTS (
+             SELECT 1
+             FROM projects AS demo_project
+             INNER JOIN users AS demo_owner ON demo_owner.id = demo_project.user_id
+             WHERE demo_project.id = endpoint.project_id
+               AND lower(demo_owner.email) = lower($4)
+           )
+           OR endpoint.url = 'http://127.0.0.1:' || $5::text
+             || '/demo/receiver/' || endpoint.id::text || '/success'
+           OR endpoint.url = 'http://127.0.0.1:' || $5::text
+             || '/demo/receiver/' || endpoint.id::text || '/fail'
+           OR endpoint.url = 'http://127.0.0.1:' || $5::text
+             || '/demo/receiver/' || endpoint.id::text || '/slow'
+         )
        RETURNING id`,
-      [event.id, projectId, event.type],
+      [event.id, projectId, event.type, config.DEMO_EMAIL, config.PORT],
     );
     await client.query("COMMIT");
 
@@ -165,14 +188,29 @@ const listEvents: RequestHandler = asyncHandler(async function listEvents(reques
 
   const { page, limit, type } = parsedQuery.data;
   const offset = (page - 1) * limit;
-  const result = await pool.query<EventRow>(
+  const [result, countResult, availableTypesResult] = await Promise.all([
+    pool.query<EventRow>(
     `SELECT id, type, payload, created_at
      FROM events
      WHERE project_id = $1 AND ($2::text IS NULL OR type = $2)
      ORDER BY created_at DESC, id DESC
      LIMIT $3 OFFSET $4`,
     [projectId, type ?? null, limit, offset],
-  );
+    ),
+    pool.query<{ total: string }>(
+      `SELECT count(*) AS total
+       FROM events
+       WHERE project_id = $1 AND ($2::text IS NULL OR type = $2)`,
+      [projectId, type ?? null],
+    ),
+    pool.query<{ type: string }>(
+      `SELECT DISTINCT type
+       FROM events
+       WHERE project_id = $1
+       ORDER BY type`,
+      [projectId],
+    ),
+  ]);
 
   response.status(200).json({
     events: result.rows.map((event) => ({
@@ -181,7 +219,8 @@ const listEvents: RequestHandler = asyncHandler(async function listEvents(reques
       data: event.payload,
       created_at: event.created_at,
     })),
-    pagination: { page, limit },
+    available_types: availableTypesResult.rows.map((eventType) => eventType.type),
+    pagination: { page, limit, total: Number(countResult.rows[0].total) },
   });
 });
 

@@ -20,7 +20,7 @@
           <h1>Log in to Hookline</h1>
           <form id="login-form" class="form-stack" novalidate>
             <label>Email
-              <input id="auth-email" name="email" type="email" autocomplete="email" required maxlength="254">
+              <input id="auth-email" name="email" type="email" autocomplete="email" placeholder="name@company.com" required maxlength="254">
               <span id="login-email-error" class="field-error" hidden></span>
             </label>
             <label>Password
@@ -46,12 +46,12 @@
           <h2>Create account</h2>
           <form id="register-form" class="form-stack" novalidate>
             <label>Email
-              <input id="register-email" name="email" type="email" autocomplete="email" required maxlength="254" aria-describedby="register-email-error">
+              <input id="register-email" name="email" type="email" autocomplete="email" placeholder="name@company.com" required maxlength="254" aria-describedby="register-email-error">
               <span id="register-email-error" class="field-error" hidden></span>
             </label>
             <label>Password
               <span class="password-control">
-                <input id="register-password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72" aria-describedby="register-password-rules register-password-error">
+                <input id="register-password" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" required minlength="8" maxlength="72" aria-describedby="register-password-rules register-password-error">
                 <button class="password-toggle" type="button" data-password-target="register-password" aria-label="Show password" aria-pressed="false">Show</button>
               </span>
               <span id="register-password-rules" class="optional-label">Use at least 8 characters.</span>
@@ -94,7 +94,7 @@
           <select id="project-select" aria-label="Project"></select>
           <form id="project-form" class="inline-form">
             <label class="sr-only" for="project-name">Project name</label>
-            <input id="project-name" name="name" type="text" placeholder="Project name" maxlength="100" required>
+            <input id="project-name" name="name" type="text" placeholder="e.g. Online shop" maxlength="100" required aria-label="Project name">
             <button class="button button-primary" type="submit">Add project</button>
           </form>
         </section>
@@ -102,7 +102,7 @@
         <div id="project-content">
           <section id="no-projects" class="panel empty-state" hidden>
             <h2>No projects yet</h2>
-            <p>Create a project to add endpoints and send events.</p>
+            <p>Create a project first.</p>
           </section>
 
           <div id="project-sections" hidden>
@@ -114,23 +114,39 @@
                   </div>
                   <span id="endpoint-count" class="count-text">0</span>
                 </div>
-                <form id="endpoint-form" class="form-stack compact-form">
-                  <label>Endpoint URL
-                    <input id="endpoint-url" name="url" type="url" placeholder="https://example.com/webhooks" required maxlength="2048">
-                  </label>
-                  <label>Description <span class="optional-label">optional</span>
-                    <input id="endpoint-description" name="description" type="text" placeholder="Production events" maxlength="500">
-                  </label>
-                  <label>Event types <span class="optional-label">Comma separated. Leave blank for all types.</span>
-                    <input id="endpoint-types" name="event_types" type="text" placeholder="task.completed, user.created">
-                  </label>
-                  <button class="button button-primary" type="submit">Add endpoint</button>
+                <form id="endpoint-form" class="endpoint-add-row" novalidate>
+                  <div class="endpoint-url-field">
+                    <label for="endpoint-url">Endpoint URL</label>
+                    <input id="endpoint-url" name="url" type="url" list="endpoint-recent-urls" placeholder="https://your-domain.com/webhooks/hookline" required maxlength="2048" inputmode="url" aria-describedby="endpoint-url-help endpoint-url-error endpoint-duplicate-message">
+                    <datalist id="endpoint-recent-urls"></datalist>
+                    <span id="endpoint-url-help" class="optional-label">Your backend webhook URL (POST).</span>
+                    <span id="endpoint-url-error" class="field-error" hidden></span>
+                    <span id="endpoint-duplicate-message" class="field-message" hidden></span>
+                  </div>
+                  <div class="endpoint-types-field">
+                    <label for="endpoint-types">Event types</label>
+                    <div id="endpoint-type-control" class="endpoint-type-control">
+                      <button id="endpoint-types-all" type="button" class="type-all-button" aria-pressed="true">All events</button>
+                      <div id="endpoint-type-chips" class="chip-list"></div>
+                      <input id="endpoint-types" name="event_types" type="text" placeholder="Choose or type, e.g. order.paid" maxlength="64" aria-label="Choose or type endpoint event types">
+                    </div>
+                  </div>
+                  <button id="endpoint-submit" class="button button-primary" type="submit">Add endpoint</button>
+                  <button id="endpoint-name-toggle" class="name-toggle" type="button" aria-expanded="false">Add a name</button>
+                  <div id="endpoint-name-field" class="endpoint-name-field" hidden>
+                    <label for="endpoint-description">Endpoint name <span class="optional-label">optional</span></label>
+                    <input id="endpoint-description" name="description" type="text" placeholder="e.g. Email service" maxlength="500">
+                  </div>
                 </form>
+                <p id="demo-endpoints-note" class="help-note" hidden>Demo accounts use built-in receivers only.</p>
+                <p class="endpoint-event-types-help">All events sends every event. Choose types to filter.</p>
+                <div id="endpoint-form-message" class="form-message" role="alert" aria-live="assertive"></div>
+                <input id="endpoint-search" class="endpoint-search" type="search" placeholder="Search by name or URL" aria-label="Endpoint search" hidden>
                 <div id="endpoints-list" class="item-list"></div>
-                <p id="endpoints-empty" class="empty-note" hidden>No endpoints yet. Add a destination to receive events.</p>
+                <p id="endpoints-empty" class="empty-note" hidden>No endpoints yet.</p>
               </section>
 
-              <section class="panel">
+              <section id="event-sender-panel" class="panel" hidden>
                 <div class="section-heading">
                   <div>
                     <h2>Send an event</h2>
@@ -138,14 +154,24 @@
                 </div>
                 <form id="event-form" class="form-stack compact-form">
                   <label>Event type
-                    <input id="event-type" name="type" type="text" placeholder="task.completed" pattern="[a-z0-9_.\-]{1,64}" required maxlength="64">
+                    <input id="event-type" name="type" type="text" placeholder="e.g. order.paid" pattern="[a-z0-9_.\-]{1,64}" required maxlength="64" aria-describedby="event-type-error">
+                    <span id="event-type-error" class="field-error" hidden></span>
                   </label>
+                  <div id="event-type-recents" class="chip-list" aria-label="Recent event types"></div>
                   <label>Event data <span class="optional-label">JSON object</span>
-                    <textarea id="event-data" name="data" rows="5" spellcheck="false">{}</textarea>
+                    <textarea id="event-data" name="data" rows="5" spellcheck="false" placeholder='{ "orderId": "ORD-1042" }' aria-describedby="event-data-error"></textarea>
+                    <span id="event-data-error" class="field-error" hidden></span>
                   </label>
+                  <button id="insert-event-example" class="button button-secondary" type="button">Insert example</button>
+                  <p id="event-delivery-preview" class="help-note" aria-live="polite"></p>
+                  <p id="event-no-match-warning" class="field-message" hidden>No endpoint matches. Event saved, not delivered.</p>
+                  <div id="event-send-result" class="event-send-result" hidden>
+                    <span id="event-send-result-text"></span>
+                    <button id="scroll-to-event" class="button button-secondary button-small" type="button">View event</button>
+                  </div>
                   <button class="button button-primary" type="submit">Send event</button>
                 </form>
-                <p class="help-note">Events go to enabled endpoints that match the event type.</p>
+                <p class="help-note">For production, send events from your backend with the project API key.</p>
               </section>
             </div>
 
@@ -157,8 +183,14 @@
                   </div>
                   <button id="refresh-button" class="button button-secondary button-small" type="button">Refresh</button>
                 </div>
+                <label class="sr-only" for="event-filter">Filter events by type</label>
+                <select id="event-filter" aria-label="Filter events by type">
+                  <option value="">All event types</option>
+                </select>
                 <div id="events-list" class="item-list"></div>
-                <p id="events-empty" class="empty-note" hidden>No events yet. Send one to see it here.</p>
+                <p id="events-empty" class="empty-note" hidden>Backend events will appear here.</p>
+                <p id="events-page-summary" class="help-note"></p>
+                <button id="events-load-more" class="button button-secondary" type="button" hidden>Load more</button>
               </section>
 
               <section class="panel">
@@ -166,24 +198,82 @@
                   <div>
                     <h2>Deliveries</h2>
                   </div>
-                  <div class="delivery-filters" role="group" aria-label="Filter deliveries">
-                    <button id="delivery-filter-all" class="button button-secondary button-small" type="button" aria-pressed="true">Recent</button>
-                    <button id="delivery-filter-failed" class="button button-secondary button-small" type="button" aria-pressed="false">Failed</button>
-                  </div>
+                  <details id="delivery-filter-disclosure" class="delivery-filters">
+                    <summary>Filters</summary>
+                    <div class="delivery-filter-options">
+                      <label>Status
+                        <select id="delivery-status-filter" aria-label="Filter deliveries by status">
+                          <option value="">All statuses</option>
+                          <option value="succeeded">Succeeded</option>
+                          <option value="failed">Failed</option>
+                          <option value="pending">Pending</option>
+                          <option value="processing">Retrying</option>
+                        </select>
+                      </label>
+                      <label>Endpoint
+                        <select id="delivery-endpoint-filter" aria-label="Filter deliveries by endpoint">
+                          <option value="">All endpoints</option>
+                        </select>
+                      </label>
+                    </div>
+                  </details>
                 </div>
                 <div id="deliveries-list" class="item-list"></div>
-                <p id="deliveries-empty" class="empty-note" hidden>No deliveries yet. Send an event that matches an endpoint.</p>
+                <p id="demo-delivery-safety-note" class="help-note" hidden>External demo URLs are blocked; queued deliveries stay unchanged.</p>
+                <p id="deliveries-empty" class="empty-note" hidden>Deliveries appear when events match an endpoint.</p>
+                <p id="deliveries-page-summary" class="help-note"></p>
+                <button id="deliveries-load-more" class="button button-secondary" type="button" hidden>Load more</button>
               </section>
             </div>
           </div>
         </div>
       </section>
 
+      <dialog id="endpoint-edit-dialog" class="detail-dialog" aria-labelledby="endpoint-edit-title">
+        <form id="endpoint-edit-form" novalidate>
+          <div class="dialog-heading">
+            <h2 id="endpoint-edit-title">Edit endpoint</h2>
+            <button class="button button-secondary" type="button" data-close-dialog="endpoint-edit-dialog">Close</button>
+          </div>
+          <div class="form-stack">
+            <label>Endpoint URL
+              <input id="endpoint-edit-url" type="url" required maxlength="2048" placeholder="https://your-domain.com/webhooks/hookline" aria-describedby="endpoint-edit-url-help endpoint-edit-url-error">
+              <span id="endpoint-edit-url-help" class="optional-label">Your backend webhook URL (POST).</span>
+              <span id="endpoint-edit-url-error" class="field-error" hidden></span>
+            </label>
+            <label>Endpoint name
+              <input id="endpoint-edit-name" type="text" maxlength="500" placeholder="e.g. Email service">
+            </label>
+            <label>Event types
+              <input id="endpoint-edit-types" type="text" maxlength="2000" placeholder="Choose or type, e.g. order.paid">
+              <span class="optional-label">Comma-separated; blank means all events.</span>
+            </label>
+            <button class="button button-primary" type="submit">Save changes</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="endpoint-confirm-dialog" class="secret-dialog" aria-labelledby="endpoint-confirm-title">
+        <div class="dialog-heading">
+          <h2 id="endpoint-confirm-title">Confirm</h2>
+          <button class="button button-secondary" type="button" data-close-dialog="endpoint-confirm-dialog">Close</button>
+        </div>
+        <p id="endpoint-confirm-message"></p>
+        <div class="dialog-actions">
+          <button id="endpoint-confirm-cancel" class="button button-secondary" type="button">Cancel</button>
+          <button id="endpoint-confirm-action" class="button button-primary" type="button">Confirm</button>
+        </div>
+      </dialog>
+
       <dialog id="secret-dialog" class="secret-dialog">
         <form method="dialog">
           <h2>Save this endpoint secret</h2>
-          <p>Copy this secret now. It cannot be shown again.</p>
-          <pre id="secret-value" class="secret-value"></pre>
+          <p>Copy this secret now.</p>
+          <p>You won't be able to see this again.</p>
+          <div class="secret-value-row">
+            <pre id="secret-value" class="secret-value"></pre>
+            <button id="copy-secret-button" class="button button-secondary" type="button">Copy</button>
+          </div>
           <button class="button button-primary" type="submit">Close</button>
         </form>
       </dialog>
@@ -212,7 +302,7 @@
         </div>
         <p id="attempts-delivery-meta" class="muted-copy"></p>
         <p id="attempts-next-retry" class="retry-note" hidden></p>
-        <div id="attempts-list" class="item-list"></div>
+        <div id="attempts-list" class="item-list attempts-list"></div>
         <p id="attempts-empty" class="empty-note" hidden>No delivery attempts have been recorded yet.</p>
         <div id="attempts-actions" class="dialog-actions"></div>
       </dialog>

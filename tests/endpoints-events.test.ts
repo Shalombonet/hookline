@@ -3,8 +3,12 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app";
+import { config } from "../src/config";
 import { pool } from "../src/db/pool";
-import { decryptEndpointSecret } from "../src/services/endpointSecrets";
+import {
+  decryptEndpointSecret,
+  encryptEndpointSecret,
+} from "../src/services/endpointSecrets";
 
 const app = createApp();
 const testEmails: string[] = [];
@@ -222,10 +226,31 @@ async function verifyEndpointAndEventBehavior(): Promise<void> {
   });
   expect(privateAddress.status).toBe(400);
 
+  const emptyUrl = await createCookieEndpoint(ownerA, projectAId, {
+    url: "",
+  });
+  expect(emptyUrl.status).toBe(400);
+  expect(emptyUrl.body.error).toContain("URL");
+
   const matchingEndpoint = await createCookieEndpoint(ownerA, projectAId, {
     url: "http://127.0.0.1:8080/matching",
     event_types: ["task.completed"],
   });
+  expect(matchingEndpoint.status).toBe(201);
+  const duplicateEndpoint = await createCookieEndpoint(ownerA, projectAId, {
+    url: "http://127.0.0.1:8080/matching",
+    event_types: ["task.failed"],
+  });
+  expect(duplicateEndpoint.status).toBe(409);
+  expect(duplicateEndpoint.body.error).toContain("already registered");
+
+  const updatedEventTypes = await ownerA
+    .patch(`/v1/endpoints/${matchingEndpoint.body.endpoint.id}`)
+    .set("X-Project-Id", projectAId)
+    .set("X-Requested-With", "hookline")
+    .send({ event_types: ["task.updated", "task.completed"] });
+  expect(updatedEventTypes.status).toBe(200);
+  expect(updatedEventTypes.body.endpoint.event_types).toEqual(["task.updated", "task.completed"]);
   const disabledEndpoint = await createCookieEndpoint(ownerA, projectAId, {
     url: "http://127.0.0.1:8080/disabled",
     event_types: ["task.completed"],
@@ -313,6 +338,8 @@ async function verifyEndpointAndEventBehavior(): Promise<void> {
 
   const badType = await sendMachineEvent(projectAKey, "INVALID TYPE", {});
   expect(badType.status).toBe(400);
+  const emptyType = await sendMachineEvent(projectAKey, "", {});
+  expect(emptyType.status).toBe(400);
   const nonObjectData = await request(app)
     .post("/v1/events")
     .set("Authorization", `Bearer ${projectAKey}`)
@@ -385,12 +412,15 @@ async function verifyEndpointAndEventBehavior(): Promise<void> {
   expect(parallelEventCount.rows[0].count).toBe("1");
   expect(parallelDeliveryCount.rows[0].count).toBe("2");
 
+  expect((await sendMachineEvent(projectAKey, "task.failed", {})).status).toBe(202);
   const eventList = await request(app)
     .get("/v1/events?page=1&limit=1&type=task.completed")
     .set("Authorization", `Bearer ${projectAKey}`);
   expect(eventList.status).toBe(200);
   expect(eventList.body.events).toHaveLength(1);
-  expect(eventList.body.pagination).toEqual({ page: 1, limit: 1 });
+  expect(eventList.body.pagination).toMatchObject({ page: 1, limit: 1 });
+  expect(eventList.body.pagination.total).toBeGreaterThanOrEqual(1);
+  expect(eventList.body.available_types).toEqual(["task.completed", "task.failed"]);
   const allProjectAEvents = await request(app)
     .get("/v1/events?limit=100")
     .set("Authorization", `Bearer ${projectAKey}`);
@@ -425,10 +455,96 @@ async function verifyEndpointAndEventBehavior(): Promise<void> {
   expect(eventFromOtherProject.status).toBe(404);
 }
 
+// Ensures demo account routes and event intake cannot target legacy external endpoints.
+async function verifyDemoEndpointRestrictions(): Promise<void> {
+  const previousDemoEmail = config.DEMO_EMAIL;
+  const email = `demo-restriction-${randomUUID()}@hookline.test`;
+  const owner = request.agent(app);
+  const password = "Long-enough-password-123!";
+  config.DEMO_EMAIL = email;
+  testEmails.push(email);
+
+  try {
+    const registration = await owner.post("/auth/register").send({ email, password });
+    expect(registration.status).toBe(201);
+    expect(registration.body.user.is_demo_account).toBe(true);
+
+    const projectResponse = await owner
+      .post("/projects")
+      .set("X-Requested-With", "hookline")
+      .send({ name: "Demo restrictions project" });
+    const projectId = projectResponse.body.project.id as string;
+    expect(projectResponse.status).toBe(201);
+
+    const keyResponse = await owner
+      .post(`/projects/${projectId}/api-keys`)
+      .set("X-Requested-With", "hookline")
+      .send({ name: "Demo restrictions key" });
+    expect(keyResponse.status).toBe(201);
+    const apiKey = keyResponse.body.api_key.key as string;
+
+    const endpointCreate = await request(app)
+      .post("/v1/endpoints")
+      .set("Authorization", `Bearer ${apiKey}`)
+      .set("X-Project-Id", projectId)
+      .send({ url: "https://example.com/webhooks" });
+    expect(endpointCreate.status).toBe(403);
+
+    const legacyEndpoint = await pool.query<{ id: string }>(
+      `INSERT INTO endpoints (project_id, url, secret_encrypted)
+       VALUES ($1, 'https://example.com/webhooks', $2)
+       RETURNING id`,
+      [projectId, encryptEndpointSecret("whsec_demo_test_secret")],
+    );
+    const endpointId = legacyEndpoint.rows[0].id;
+
+    const updateResponse = await owner
+      .patch(`/v1/endpoints/${endpointId}`)
+      .set("X-Project-Id", projectId)
+      .set("X-Requested-With", "hookline")
+      .send({ enabled: true });
+    const testResponse = await owner
+      .post(`/v1/endpoints/${endpointId}/test`)
+      .set("X-Project-Id", projectId)
+      .set("X-Requested-With", "hookline");
+    const legacyEvent = await pool.query<{ id: string }>(
+      `INSERT INTO events (project_id, type, payload)
+       VALUES ($1, 'legacy.demo', '{}'::jsonb)
+       RETURNING id`,
+      [projectId],
+    );
+    const legacyDelivery = await pool.query<{ id: string }>(
+      `INSERT INTO deliveries (event_id, endpoint_id, status, next_attempt_at)
+       VALUES ($1, $2, 'failed', now())
+       RETURNING id`,
+      [legacyEvent.rows[0].id, endpointId],
+    );
+    const replayResponse = await owner
+      .post(`/v1/deliveries/${legacyDelivery.rows[0].id}/replay`)
+      .set("X-Project-Id", projectId)
+      .set("X-Requested-With", "hookline");
+    expect(updateResponse.status).toBe(403);
+    expect(testResponse.status).toBe(403);
+    expect(replayResponse.status).toBe(403);
+
+    const eventResponse = await sendMachineEvent(apiKey, "task.completed", {});
+    expect(eventResponse.status).toBe(202);
+    expect(eventResponse.body.deliveries_created).toBe(0);
+    const deliveries = await pool.query<{ count: string }>(
+      "SELECT count(*) FROM deliveries WHERE endpoint_id = $1 AND event_id = $2",
+      [endpointId, eventResponse.body.event_id],
+    );
+    expect(deliveries.rows[0].count).toBe("0");
+  } finally {
+    config.DEMO_EMAIL = previousDemoEmail;
+  }
+}
+
 // Checks endpoint secret handling, CSRF, event delivery fan-out, and tenant isolation.
 describe("versioned endpoints and event intake", () => {
   beforeAll(ensureSchemaIsReady);
   afterAll(removeTestAccounts);
 
   it("keeps endpoint secrets private and creates events safely", verifyEndpointAndEventBehavior);
+  it("blocks demo accounts from creating or delivering to external endpoints", verifyDemoEndpointRestrictions);
 });

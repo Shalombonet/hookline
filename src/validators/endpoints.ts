@@ -22,6 +22,7 @@ function validateEndpointUrl(value: string): boolean {
 
 const endpointUrlSchema = z
   .string()
+  .trim()
   .min(1)
   .max(2048)
   .url()

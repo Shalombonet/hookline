@@ -76,6 +76,29 @@ async function claimDueDeliveries(
            WHERE scoped_event.id = candidate.event_id
              AND scoped_event.project_id = $3
          ))
+         AND (
+           NOT EXISTS (
+             SELECT 1
+             FROM events AS demo_event
+             INNER JOIN projects AS demo_project ON demo_project.id = demo_event.project_id
+             INNER JOIN users AS demo_owner ON demo_owner.id = demo_project.user_id
+             WHERE demo_event.id = candidate.event_id
+               AND lower(demo_owner.email) = lower($4)
+           )
+           OR EXISTS (
+             SELECT 1
+             FROM endpoints AS demo_endpoint
+             WHERE demo_endpoint.id = candidate.endpoint_id
+               AND (
+                 demo_endpoint.url = 'http://127.0.0.1:' || $5::text
+                   || '/demo/receiver/' || demo_endpoint.id::text || '/success'
+                 OR demo_endpoint.url = 'http://127.0.0.1:' || $5::text
+                   || '/demo/receiver/' || demo_endpoint.id::text || '/fail'
+                 OR demo_endpoint.url = 'http://127.0.0.1:' || $5::text
+                   || '/demo/receiver/' || demo_endpoint.id::text || '/slow'
+               )
+           )
+         )
        ORDER BY candidate.created_at ASC, candidate.id ASC
        LIMIT $1
        FOR UPDATE SKIP LOCKED
@@ -87,7 +110,7 @@ async function claimDueDeliveries(
      FROM due_deliveries
      WHERE delivery.id = due_deliveries.id
      RETURNING delivery.id`,
-    [batchSize, staleLockMs, projectId ?? null],
+    [batchSize, staleLockMs, projectId ?? null, config.DEMO_EMAIL, config.PORT],
   );
   const claimedIds = claimed.rows.map((row) => row.id);
 
